@@ -1,17 +1,20 @@
-import { Board } from "./board.js";
-import { api, badge, CLASSES, h, svg } from "./dom.js";
+import { Board, playUci } from "./board.js";
+import {
+  api, badge, CLASSES, h, plural, rating, setShowBest, showBest, speed, SPEEDS, svg, wait,
+} from "./dom.js";
 
 const ERRORS = ["inaccuracy", "mistake", "miss", "blunder"];
+const PAGE_PLIES = "Step through every move, or follow the key moments.";
 
-export async function reviewView(id, startPly) {
+export async function reviewView(id, startPly, mode) {
   const game = await api(`games/${id}`);
-  if (game.status === "done") return review(game, Number(startPly) || 0);
+  if (game.status === "done") return review(game, Number(startPly) || 0, mode === "retry");
   return waiting(game);
 }
 
 function waiting(game) {
   const bar = h("progress", { value: game.progress, max: 1, "aria-label": "Review progress" });
-  const text = h("p", { class: "quiet" }, "Working through every position with Stockfish.");
+  const text = h("p", { class: "quiet" }, "The coach is going through every position.");
   let timer = null;
   let stopped = false;
   async function poll() {
@@ -49,17 +52,17 @@ const scoreText = ({ cp, mate }) => {
   return (cp >= 0 ? "+" : "") + (cp / 100).toFixed(1);
 };
 
-function review(game, startPly) {
+function review(game, startPly, startWithRetry) {
   const { review: data } = game;
   const { moves, positions, key_moments: keys } = data;
-  const board = new Board();
-  board.flipped = game.color === "black";
+  const board = new Board({ onMove });
+  if (game.color === "black") board.flip();
 
   let ply = Math.min(startPly, moves.length);
-  let showBest = localStorage.getItem("coach.best") !== "off";
-  let preview = null; // {from: ply, line, step} while looking at an engine line
+  let preview = null; // {line, step} while looking at an engine line
+  let branch = []; // moves the user tries from here: {before, fen, uci, san, result}
   let retry = null; // {ply, result, busy} while the user looks for a better move
-  let playing = null;
+  let playing = null; // identifies the current playback, so a new one stops the old
 
   const evalFill = h("div", { class: "eval-fill" });
   const evalText = h("span", { class: "eval-text" });
@@ -69,27 +72,34 @@ function review(game, startPly) {
   const players = h("div", { class: "players" }); // only on the summary, to keep moves in view
   const list = moveList();
   const graph = graphView();
-
+  const playButton = h("button", { onclick: togglePlay, class: "play" }, "Play");
   const controls = h(
     "div",
     { class: "controls" },
-    h("button", { onclick: () => go(0), "aria-label": "First position", title: "Start" }, "⏮"),
-    h("button", { onclick: () => step(-1), "aria-label": "Previous move", title: "Left arrow" }, "◀"),
-    h("button", { onclick: togglePlay, "aria-label": "Play through the game", class: "play" }, "Play"),
-    h("button", { onclick: () => step(1), "aria-label": "Next move", title: "Right arrow" }, "▶"),
-    h("button", { onclick: () => go(moves.length), "aria-label": "Last position", title: "End" }, "⏭"),
-    h("button", { onclick: flip, "aria-label": "Flip the board", title: "Flip" }, "⇅"),
+    h("button", { onclick: () => jump(0), "aria-label": "First position" }, "⏮"),
+    h("button", { onclick: () => step(-1), "aria-label": "Previous move" }, "◀"),
+    playButton,
+    h("button", { onclick: () => step(1), "aria-label": "Next move" }, "▶"),
+    h("button", { onclick: () => jump(moves.length), "aria-label": "Last position" }, "⏭"),
+    h("button", { onclick: flip, "aria-label": "Flip the board" }, "⇅"),
   );
-  const nextKey = h("button", { class: "primary", onclick: goNextKey }, "Next key moment");
+  const previousKey = h("button", { onclick: () => toKey(-1), "aria-label": "Previous key moment" }, "◀");
+  const nextKey = h("button", { class: "primary", onclick: () => toKey(1) });
   const bestToggle = h("input", {
     type: "checkbox",
-    checked: showBest,
+    checked: showBest(),
     onchange: () => {
-      showBest = bestToggle.checked;
-      localStorage.setItem("coach.best", showBest ? "on" : "off");
+      setShowBest(bestToggle.checked);
       draw();
     },
   });
+
+  // Where the board is now, whether in the game, an engine line or the user's own moves.
+  const current = () => {
+    if (branch.length) return branch.at(-1);
+    if (preview) return { fen: preview.line.fens[preview.step], uci: preview.line.moves[preview.step] };
+    return { fen: positions[ply].fen, uci: moves[ply - 1]?.uci };
+  };
 
   function flip() {
     board.flip();
@@ -99,208 +109,284 @@ function review(game, startPly) {
   function go(target) {
     ply = Math.max(0, Math.min(moves.length, target));
     preview = retry = null;
+    branch = [];
     history.replaceState(null, "", `#/game/${game.id}/${ply}`);
     draw();
   }
 
+  function jump(target) {
+    stopPlaying();
+    go(target);
+  }
+
   function step(by) {
     stopPlaying();
-    if (preview) {
+    if (branch.length) {
+      if (by < 0) branch.pop();
+      draw();
+    } else if (preview) {
       preview.step = Math.max(0, Math.min(preview.line.fens.length - 1, preview.step + by));
       draw();
     } else go(ply + by);
   }
 
-  function goNextKey() {
+  // Plays the moves in between, so the user sees how the game got there.
+  async function toKey(direction) {
+    const from = ply;
+    const target =
+      direction > 0 ? keys.find((k) => k.ply > from) : keys.findLast((k) => k.ply < from);
+    if (!target) return jump(0);
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (direction < 0 || still) return jump(target.ply);
     stopPlaying();
-    go(keys.find((k) => k > ply) ?? keys[0]);
+    const run = (playing = {});
+    const pause = Math.max(260, Math.min(480, 3600 / (target.ply - from)));
+    for (let at = from + 1; at <= target.ply; at++) {
+      go(at);
+      if (at < target.ply) await wait(pause);
+      if (playing !== run) return;
+    }
+    playing = null;
   }
 
-  function togglePlay() {
+  async function togglePlay() {
     if (playing) return stopPlaying();
     if (ply === moves.length) go(0);
-    controls.querySelector(".play").textContent = "Pause";
-    playing = setInterval(() => {
-      if (ply >= moves.length) stopPlaying();
-      else go(ply + 1);
-    }, 1200);
+    const run = (playing = {});
+    playButton.textContent = "Pause";
+    while (ply < moves.length) {
+      await wait(SPEEDS[speed()][1]);
+      if (playing !== run) return;
+      go(ply + 1);
+    }
+    stopPlaying();
   }
 
   function stopPlaying() {
-    clearInterval(playing);
     playing = null;
-    controls.querySelector(".play").textContent = "Play";
+    playButton.textContent = "Play";
   }
 
-  function startRetry() {
+  // The user moved a piece: either an answer in a retry, or the start of a tangent.
+  async function onMove(uci) {
     stopPlaying();
-    preview = null;
-    retry = { ply, result: null, busy: false };
+    if (retry) return tryMove(uci);
+    if (!branch.length && !preview && moves[ply]?.uci === uci) return go(ply + 1);
+    const before = current().fen;
+    const entry = { ...playUci(before, uci), before, result: null };
+    branch.push(entry);
     draw();
+    try {
+      entry.result = await api("try", { fen: before, move: uci, voice: game.color });
+    } catch (error) {
+      entry.error = error.message;
+    }
+    if (branch.at(-1) === entry) draw();
   }
 
   async function tryMove(uci) {
     const attempt = retry;
-    attempt.busy = true;
+    const before = positions[attempt.ply - 1].fen;
+    Object.assign(attempt, { busy: true, fen: playUci(before, uci).fen, uci });
     draw();
     try {
-      attempt.result = await api("try", { fen: positions[attempt.ply - 1].fen, move: uci });
-      attempt.result.uci = uci;
+      attempt.result = await api("try", { fen: before, move: uci, voice: game.color });
     } catch (error) {
-      attempt.result = { error: error.message };
+      attempt.error = error.message;
     }
     attempt.busy = false;
     if (retry === attempt) draw();
   }
 
-  function draw() {
-    const move = moves[ply - 1];
-    board.onMove = null;
-    if (retry) {
-      const done = retry.result && !retry.result.error;
-      if (!done && !retry.busy) board.onMove = tryMove;
-      board.show(
-        done
-          ? { fen: retry.result.fen, last: retry.result.uci }
-          : { fen: positions[retry.ply - 1].fen, last: moves[retry.ply - 2]?.uci },
-      );
-    } else if (preview) {
-      const { line, step: at } = preview;
-      board.show({ fen: line.fens[at], last: line.moves[at] });
-    } else {
-      const here = positions[ply];
-      board.show({
-        fen: here.fen,
-        last: move?.uci,
-        mark: move && { square: move.uci.slice(2, 4), kind: move.class },
-        arrows: showBest ? here.lines.map((l, rank) => ({ uci: l.moves[0], rank })) : [],
-      });
-    }
-    board.element.classList.toggle("entering", Boolean(board.onMove));
-    const shown = preview ? preview.line : positions[retry ? retry.ply - 1 : ply];
-    evalFill.style.height = `${shown.white_win}%`;
-    evalText.textContent = scoreText(shown);
-    evalText.className = `eval-text ${shown.white_win >= 50 ? "for-white" : "for-black"}`;
-    evalBar.setAttribute("aria-label", `White's winning chances ${Math.round(shown.white_win)}%`);
-    drawCoach(move);
-    drawLines();
-    list.mark(ply);
-    graph.mark(ply);
-    players.hidden = ply > 0;
-    nextKey.hidden = !keys.length;
-    nextKey.textContent = keys.some((k) => k > ply) ? "Next key moment" : "Back to first key moment";
+  function startRetry() {
+    stopPlaying();
+    preview = null;
+    branch = [];
+    retry = { ply, result: null, busy: false };
+    draw();
   }
 
+  function openLine(line, at) {
+    stopPlaying();
+    retry = null;
+    branch = [];
+    preview = { line, step: at };
+    draw();
+  }
+
+  // The position whose score and best moves are on show. Null while it is being worked out.
+  function analysis() {
+    if (retry) return positions[retry.ply - 1];
+    if (branch.length) return branch.at(-1).result?.position || null;
+    return positions[ply];
+  }
+
+  function draw() {
+    const move = moves[ply - 1];
+    const here = analysis();
+    if (retry) {
+      board.show(
+        retry.fen
+          ? { fen: retry.fen, last: retry.uci }
+          : { fen: positions[retry.ply - 1].fen, last: moves[retry.ply - 2]?.uci, play: true },
+      );
+    } else {
+      const { fen, uci } = current();
+      const result = branch.at(-1)?.result;
+      const kind = branch.length ? result?.class : !preview && move?.class;
+      board.show({
+        fen,
+        last: uci,
+        play: true,
+        mark: kind && uci && { square: uci.slice(2, 4), kind },
+        arrow: showBest() && !preview ? here?.lines[0]?.moves[0] : null,
+      });
+    }
+    const shown = preview && !branch.length ? preview.line : here;
+    if (shown) {
+      evalFill.style.height = `${shown.white_win}%`;
+      evalText.textContent = scoreText(shown);
+      evalText.className = `eval-text ${shown.white_win >= 50 ? "for-white" : "for-black"}`;
+      evalBar.setAttribute("aria-label", `White's winning chances ${Math.round(shown.white_win)}%`);
+    }
+    drawCoach(move);
+    drawLines(here);
+    list.mark(ply);
+    graph.mark(ply);
+    players.hidden = ply > 0 || branch.length > 0 || Boolean(preview);
+    const next = keys.find((k) => k.ply > ply);
+    nextKey.textContent = next ? "Next key moment" : "Back to the start";
+    previousKey.disabled = ply === 0;
+  }
+
+  const backButton = () => h("button", { onclick: () => go(ply) }, "Back to the game");
+
+  const heading = (r, label) =>
+    h(
+      "h2",
+      null,
+      badge(r.class),
+      label,
+      h("span", { class: `kind t-${r.class}` }, CLASSES[r.class][1]),
+      rating(r.rating),
+    );
+
   function drawCoach(move) {
+    coach.classList.toggle("aside", branch.length > 0 || Boolean(preview) || Boolean(retry));
     if (retry) return drawRetry();
-    if (!move) {
-      const count = keys.length;
-      const intro = count
-        ? `${count} ${count === 1 ? "moment stands" : "moments stand"} out in this game. ` +
-          "Step through every move, or jump straight to them."
-        : "No big swings in this game. Step through to see each move.";
+    if (branch.length) return drawBranch();
+    if (preview) {
       coach.replaceChildren(
-        h("h2", null, data.opening ? data.opening.name : "Starting position"),
-        h("p", null, intro),
+        h("p", { class: "moment" }, "Engine line"),
+        h("h2", null, preview.line.san[preview.step]),
+        h("p", null, "Step through with the arrows, or move a piece to try something else."),
+        h("div", { class: "row" }, backButton()),
+      );
+      return;
+    }
+    const index = keys.findIndex((k) => k.ply === ply);
+    const key = keys[index];
+    const moment =
+      key && h("p", { class: "moment" }, key.title, h("span", null, `${index + 1} of ${keys.length}`));
+    if (!move) {
+      coach.replaceChildren(
+        h("p", { class: "moment" }, "The start", h("span", null, plural(keys.length, "key moment"))),
+        h("h2", null, data.opening ? data.opening.name : "The game begins"),
+        h("p", null, PAGE_PLIES),
+        h("p", { class: "quiet" }, "Move any piece on the board to try your own ideas."),
       );
       return;
     }
     const dots = move.color === "white" ? "." : "...";
-    const isError = ERRORS.includes(move.class);
+    const mine = move.color === game.color;
     const better = positions[ply - 1].lines[0];
     coach.replaceChildren(
-      h(
-        "h2",
-        null,
-        badge(move.class),
-        `${move.number}${dots}${move.san}`,
-        h("span", { class: `kind t-${move.class}` }, CLASSES[move.class][1]),
-        h("span", { class: "rating", title: "Move rating" }, h("b", null, move.rating), "/10"),
-      ),
-      h("p", null, move.comment),
+      ...[
+        moment,
+        heading(move, `${move.number}${dots}${move.san}`),
+        h("p", null, move.comment),
+        key && h("p", { class: "quiet" }, key.text),
+        ERRORS.includes(move.class) &&
+          h(
+            "div",
+            { class: "row" },
+            h("button", { onclick: startRetry }, mine ? "Find a better move" : "Find their better move"),
+            better && h("button", { onclick: () => openLine(better, 0) }, `Show ${better.san[0]}`),
+          ),
+      ].filter(Boolean),
+    );
+  }
+
+  function drawBranch() {
+    const { san, result, error } = branch.at(-1);
+    coach.replaceChildren(
+      h("p", { class: "moment" }, "Your own line", h("span", null, branch.map((b) => b.san).join(" "))),
+      result ? heading(result, san) : h("h2", null, san),
+      h("p", null, result ? result.comment : error || "Looking at your move."),
       h(
         "div",
         { class: "row" },
-        isError && h("button", { onclick: startRetry }, "Find a better move"),
-        isError &&
-          better &&
-          h("button", { onclick: () => open(ply - 1, better, 0) }, `Show ${better.san[0]}`),
+        h("button", { onclick: () => step(-1) }, "Take back"),
+        backButton(),
       ),
     );
   }
 
   function drawRetry() {
-    const { result, busy } = retry;
-    const side = moves[retry.ply - 1].color === "white" ? "White" : "Black";
-    const played = moves[retry.ply - 1].san;
-    const giveUp = h("button", { onclick: () => go(retry.ply) }, "Back to the game");
-    if (!result || result.error) {
+    const { result, busy, error } = retry;
+    const played = moves[retry.ply - 1];
+    const back = h("button", { onclick: () => go(retry.ply) }, "Back to the game");
+    const label = h("p", { class: "moment" }, "Try again");
+    if (!result) {
+      const side = played.color === "white" ? "White" : "Black";
       coach.replaceChildren(
-        h("h2", null, `Find something better than ${played}`),
-        h(
-          "p",
-          null,
-          busy
-            ? "Checking your move."
-            : result?.error || `${side} to move. Pick a piece, then the square it goes to.`,
-        ),
-        h("div", { class: "row" }, giveUp),
+        label,
+        h("h2", null, `Find something better than ${played.san}`),
+        h("p", null, busy ? "Checking your move." : error || `${side} to move.`),
+        h("div", { class: "row" }, back),
       );
       return;
     }
-    const verdict = result.is_best
-      ? `${result.san} is the best move.`
-      : result.good
-        ? `${result.san} works well.`
-        : `${result.san} isn't it.`;
+    const best = result.best === result.san;
+    const verdict = best ? "That's the best move." : result.good ? "That works well." : "Not quite.";
     const detail = result.good
-      ? "It keeps the winning chances you had."
-      : result.why_not
-        ? `${result.why_not}.`
+      ? "It keeps the winning chances on the board."
+      : result.allowed[0]
+        ? `The problem: ${result.allowed[0].text}.`
         : `It still gives up ${Math.round(result.loss)} points of winning chances.`;
     coach.replaceChildren(
-      h(
-        "h2",
-        null,
-        verdict,
-        h("span", { class: "rating" }, h("b", null, result.rating), "/10"),
-      ),
-      h("p", null, detail),
-      h("div", { class: "row" }, !result.good && h("button", { onclick: startAgain }, "Try again"), giveUp),
+      label,
+      heading(result, result.san),
+      h("p", null, `${verdict} ${detail}`),
+      h("div", { class: "row" }, !result.good && h("button", { onclick: again }, "Try again"), back),
     );
   }
 
-  function startAgain() {
+  function again() {
     retry = { ply: retry.ply, result: null, busy: false };
     draw();
   }
 
-  function open(from, line, at) {
-    stopPlaying();
-    retry = null;
-    preview = { from, line, step: at };
-    draw();
-  }
-
-  function drawLines() {
+  function drawLines(here) {
     if (retry) return lines.replaceChildren();
-    const from = preview ? preview.from : ply;
-    const here = positions[from];
+    if (!here) return; // keep the old lines until the new ones arrive
     const turn = here.fen.split(" ")[1] === "w" ? "White" : "Black";
     lines.replaceChildren(
       h(
         "div",
         { class: "lines-head" },
         h("h3", null, here.lines.length ? `Best moves for ${turn}` : "The game is over"),
-        preview
-          ? h("button", { onclick: () => go(ply) }, "Back to the game")
-          : h("label", { class: "check" }, bestToggle, "Show"),
+        h("label", { class: "check" }, bestToggle, "On the board"),
       ),
-      ...(showBest || preview ? here.lines : []).map((line, rank) =>
+      ...here.lines.map((line, rank) =>
         h(
           "div",
           { class: "line" },
-          h("span", { class: `line-score ${line.white_win >= 50 ? "for-white" : "for-black"}` }, scoreText(line)),
+          h(
+            "span",
+            { class: `line-score ${line.white_win >= 50 ? "for-white" : "for-black"}` },
+            scoreText(line),
+          ),
           h(
             "span",
             { class: "line-moves" },
@@ -308,9 +394,9 @@ function review(game, startPly) {
               h(
                 "button",
                 {
-                  class: `${i === 0 ? `first r${rank}` : ""}`,
+                  class: i === 0 && `first r${rank}`,
                   "aria-pressed": String(preview?.line === line && preview.step === i),
-                  onclick: () => open(from, line, i),
+                  onclick: () => openLine(line, i),
                 },
                 san,
               ),
@@ -322,14 +408,15 @@ function review(game, startPly) {
   }
 
   function moveList() {
+    const marked = new Set(keys.map((k) => k.ply));
     const buttons = [];
     const rows = [];
     for (const move of moves) {
       const button = h(
         "button",
-        { class: "move", onclick: () => (stopPlaying(), go(move.ply)) },
+        { class: `move ${marked.has(move.ply) ? "key" : ""}`, onclick: () => jump(move.ply) },
         h("span", null, move.san),
-        keys.includes(move.ply) || ERRORS.includes(move.class) ? badge(move.class) : null,
+        ["brilliant", "great", "tricky", ...ERRORS].includes(move.class) && badge(move.class),
       );
       buttons.push(button);
       if (move.color === "white" || !rows.length) {
@@ -339,18 +426,19 @@ function review(game, startPly) {
       rows.at(-1).append(button);
     }
     const element = h("ol", { class: "moves" }, rows);
-    let current = null;
+    let marker = null;
     return {
       element,
       mark(at) {
-        current?.removeAttribute("aria-current");
-        current = buttons[at - 1];
-        if (!current) return void (element.scrollTop = 0);
-        current.setAttribute("aria-current", "true");
+        marker?.removeAttribute("aria-current");
+        marker = buttons[at - 1];
+        if (!marker) return void (element.scrollTop = 0);
+        marker.setAttribute("aria-current", "true");
         // Scroll only the list, never the page.
-        const row = current.parentElement;
+        const row = marker.parentElement;
         const top = row.offsetTop - element.offsetTop;
-        if (top < element.scrollTop || top + row.offsetHeight > element.scrollTop + element.clientHeight)
+        const bottom = top + row.offsetHeight;
+        if (top < element.scrollTop || bottom > element.scrollTop + element.clientHeight)
           element.scrollTop = top - element.clientHeight / 2;
       },
     };
@@ -367,12 +455,15 @@ function review(game, startPly) {
       svg("line", { class: "half", x1: 0, x2: width, y1: 50, y2: 50 }),
       cursor,
     );
-    const dots = keys.map((k) =>
-      h("span", {
-        class: `dot k-${moves[k - 1].class}`,
-        style: `left:${(100 * k) / width}%;top:${100 - positions[k].white_win}%`,
-      }),
-    );
+    const dots = keys
+      .filter((k) => k.ply)
+      .map((k) =>
+        h("span", {
+          class: `dot k-${moves[k.ply - 1].class}`,
+          title: k.title,
+          style: `left:${(100 * k.ply) / width}%;top:${100 - positions[k.ply].white_win}%`,
+        }),
+      );
     const element = h(
       "div",
       {
@@ -381,8 +472,7 @@ function review(game, startPly) {
         "aria-label": "White's winning chances through the game",
         onclick: (event) => {
           const box = element.getBoundingClientRect();
-          stopPlaying();
-          go(Math.round(((event.clientX - box.left) / box.width) * width));
+          jump(Math.round(((event.clientX - box.left) / box.width) * width));
         },
       },
       chart,
@@ -397,14 +487,51 @@ function review(game, startPly) {
     };
   }
 
+  function playerCard(color, isUser) {
+    const side = data.players[color];
+    const { elo } = side;
+    const shown = Object.keys(CLASSES).filter(
+      (c) => side.counts[c] && !["book", "forced", "good", "excellent"].includes(c),
+    );
+    return h(
+      "div",
+      { class: "player" },
+      h(
+        "div",
+        { class: "name" },
+        h("span", { class: `side ${color}` }),
+        side.name,
+        isUser && h("small", null, "you"),
+      ),
+      h(
+        "dl",
+        null,
+        h("div", null, h("dt", null, "Average move"), h("dd", null, side.move_rating ?? "–", h("small", null, "/10"))),
+        h("div", null, h("dt", null, "Accuracy"), h("dd", null, side.accuracy ?? "–")),
+        h(
+          "div",
+          { title: "Estimated from this one game, so the range is wide." },
+          h("dt", null, "Played like"),
+          h("dd", null, elo ? elo.rating : "–"),
+          h("small", null, elo ? `likely ${elo.low} to ${elo.high}` : "too short to say"),
+        ),
+      ),
+      h(
+        "div",
+        { class: "counts" },
+        shown.map((c) => h("span", { title: CLASSES[c][1] }, badge(c), side.counts[c])),
+      ),
+    );
+  }
+
   function onKey(event) {
-    if (event.target.closest("input, textarea, select") || event.metaKey || event.ctrlKey) return;
+    if (event.target.closest?.("input, textarea, select") || event.metaKey || event.ctrlKey) return;
     const actions = {
       ArrowRight: () => step(1),
       ArrowLeft: () => step(-1),
-      Home: () => (stopPlaying(), go(0)),
-      End: () => (stopPlaying(), go(moves.length)),
-      Escape: () => (preview || retry) && go(ply),
+      Home: () => jump(0),
+      End: () => jump(moves.length),
+      Escape: () => (preview || retry || branch.length) && go(ply),
     };
     if (!actions[event.key]) return;
     event.preventDefault();
@@ -430,40 +557,13 @@ function review(game, startPly) {
       { class: "panel" },
       players,
       coach,
-      nextKey,
+      h("div", { class: "key-nav" }, previousKey, nextKey),
       lines,
       list.element,
     ),
   );
-
-  function playerCard(color, isUser) {
-    const side = data.players[color];
-    const { elo } = side;
-    const shown = Object.keys(CLASSES).filter(
-      (c) => side.counts[c] && !["book", "forced", "good", "excellent"].includes(c),
-    );
-    return h(
-      "div",
-      { class: "player" },
-      h("div", { class: "name" }, h("span", { class: `side ${color}` }), side.name, isUser && h("small", null, "you")),
-      h(
-        "dl",
-        null,
-        h("div", null, h("dt", null, "Accuracy"), h("dd", null, side.accuracy ?? "–")),
-        h("div", null, h("dt", null, "Average move"), h("dd", null, side.move_rating ?? "–", h("small", null, "/10"))),
-        h(
-          "div",
-          { title: "Estimated from this one game, so the range is wide. Lichess scale." },
-          h("dt", null, "Played like"),
-          h("dd", null, elo ? elo.rating : "–"),
-          h("small", null, elo ? `likely ${elo.low} to ${elo.high}` : "too short to say"),
-        ),
-      ),
-      h("div", { class: "counts" }, shown.map((c) => h("span", { title: CLASSES[c][1] }, badge(c), side.counts[c]))),
-    );
-  }
-
   draw();
+  if (startWithRetry && ply > 0) startRetry();
   return {
     element,
     stop: () => {

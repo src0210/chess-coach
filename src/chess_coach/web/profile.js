@@ -1,83 +1,83 @@
-import { api, h, svg } from "./dom.js";
-import { playerName, setPlayer } from "./games.js";
+import { api, h, me, svg } from "./dom.js";
+
+const enc = encodeURIComponent;
 
 export async function profileView() {
-  const { players } = await api("players");
-  if (!players.length) {
-    return {
-      element: h(
-        "div",
-        { class: "page" },
-        h("h1", null, "Profile"),
-        h("p", null, "Review a few games first. ", h("a", { href: "#/" }, "Add a game")),
-      ),
-    };
-  }
-  const saved = players.find((p) => p.name === playerName()) || players[0];
-  const body = h("div");
-  const picker = h(
-    "select",
-    { "aria-label": "Player", onchange: () => show(picker.value) },
-    players.map((p) =>
-      h("option", { value: p.name, selected: p === saved }, `${p.name} (${p.games})`),
-    ),
-  );
-
-  async function show(name) {
-    setPlayer(name);
-    try {
-      const profile = await api(`profile?player=${encodeURIComponent(name)}`);
-      if (picker.value === name) body.replaceChildren(...render(profile));
-    } catch (error) {
-      body.replaceChildren(h("p", { class: "quiet" }, error.message));
-    }
-  }
-  await show(saved.name);
+  const [player, p] = await Promise.all([
+    api(`player?name=${enc(me())}`),
+    api(`profile?player=${enc(me())}`).catch((error) => {
+      if (error.status === 404) return null;
+      throw error;
+    }),
+  ]);
+  const rated = player.history.length - 1;
   return {
     element: h(
       "div",
       { class: "page profile" },
-      h("div", { class: "profile-head" }, h("h1", null, "Profile"), players.length > 1 && picker),
-      body,
+      h("h1", null, player.name),
+      h(
+        "dl",
+        { class: "headline" },
+        stat(
+          "Rating",
+          player.rating,
+          rated
+            ? `${player.provisional ? "settling, " : ""}give or take ${player.range}`
+            : "your starting level",
+        ),
+        p &&
+          stat(
+            "Moves play like",
+            p.elo?.rating ?? "–",
+            p.elo ? `likely ${p.elo.low} to ${p.elo.high}` : "needs a longer game",
+          ),
+        p && stat("Average move", p.move_rating ?? "–", "out of 10"),
+        p && stat("Accuracy", p.accuracy ?? "–", trendText(p.trend.change)),
+        p && stat("Record", `${p.results.won}–${p.results.drawn}–${p.results.lost}`, "won, drawn, lost"),
+      ),
+      h(
+        "details",
+        { class: "explain" },
+        h("summary", null, "How these are worked out"),
+        h("p", null, "Your rating comes from results: beat a stronger bot and it rises, lose to a weaker one and it falls. It moves a lot in your first games, then settles."),
+        h("p", null, "“Moves play like” ignores results and looks only at the quality of your moves, compared with people's games on Lichess. The range narrows as you play more."),
+      ),
+      !p && h("p", null, "Play a game and your strengths and openings will show up here. ", h("a", { href: "#/play" }, "Choose an opponent")),
+      rated > 1 && h("section", null, h("h2", null, "Rating"), chart(player.history.map((value) => ({ value })), 50)),
+      p && details(p),
     ),
   };
 }
 
-function render(p) {
-  const { won, drawn, lost } = p.results;
+function details(p) {
+  const worst = Math.max(...p.weaknesses.map((t) => t.cost_per_game), 1);
   return [
-    p.games < 5 &&
-      h(
-        "p",
-        { class: "note" },
-        `Based on ${p.games} ${p.games === 1 ? "game" : "games"}. Patterns get reliable from about ten.`,
-      ),
-    h(
-      "dl",
-      { class: "headline" },
-      stat("Playing strength", p.elo?.rating ?? "–", p.elo ? `likely ${p.elo.low} to ${p.elo.high}, Lichess scale` : "needs a longer game"),
-      stat("Accuracy", p.accuracy ?? "–", trendText(p.trend.change)),
-      stat("Average move", p.move_rating ?? "–", "out of 10"),
-      stat("Record", `${won}–${drawn}–${lost}`, "won, drawn, lost"),
-    ),
     h(
       "div",
       { class: "columns" },
       h(
         "section",
-        { class: "wide" },
-        h("h2", null, "Work on these"),
-        h("p", { class: "quiet" }, "Ranked by how many percentage points of winning chances each one costs you in an average game."),
+        null,
+        h("h2", null, "Skills to work on"),
         p.weaknesses.length
-          ? p.weaknesses.slice(0, 5).map(weakness)
-          : h("p", { class: "quiet" }, "No repeated pattern yet. A theme shows up here once it has cost you three times."),
+          ? p.weaknesses.slice(0, 4).map((t) =>
+              h(
+                "a",
+                { class: "focus-skill", href: `#/skills/${t.key}` },
+                h("b", null, t.name),
+                h("span", { class: "bar", title: "How much this costs you" }, h("i", { style: `width:${(100 * t.cost_per_game) / worst}%` })),
+                h("span", null, t.advice),
+              ),
+            )
+          : h("p", { class: "quiet" }, "No repeated pattern yet. A skill shows up once it has cost you three times."),
       ),
       h(
         "div",
         null,
         h("h2", null, "Strengths"),
         p.strengths.length
-          ? h("ul", { class: "plain" }, p.strengths.map((t) => h("li", null, h("b", null, t.name), ` found ${t.found} of ${t.found + t.missed}`)))
+          ? h("ul", { class: "plain" }, p.strengths.map((t) => h("li", null, h("a", { href: `#/skills/${t.key}` }, t.name))))
           : h("p", { class: "quiet" }, "Nothing proven yet."),
         h("h2", null, "By phase"),
         Object.entries(p.phases).map(([name, row]) =>
@@ -85,7 +85,7 @@ function render(p) {
             "div",
             { class: "phase" },
             h("span", null, name[0].toUpperCase() + name.slice(1)),
-            h("meter", { min: 0, max: 100, value: row.accuracy, "aria-label": `${name} accuracy` }),
+            h("span", { class: "bar good" }, h("i", { style: `width:${row.accuracy}%` })),
             h("b", null, row.accuracy),
           ),
         ),
@@ -98,9 +98,21 @@ function render(p) {
         ),
       ),
     ),
-    p.trend.points.length > 1 && h("section", null, h("h2", null, "Accuracy by game"), trend(p.trend.points)),
+    p.trend.points.length > 1 &&
+      h(
+        "section",
+        null,
+        h("h2", null, "Accuracy by game"),
+        chart(
+          p.trend.points
+            .filter((t) => t.accuracy !== null)
+            .map((t) => ({ value: t.accuracy, href: `#/game/${t.game}`, date: t.date })),
+          5,
+          100,
+        ),
+      ),
     p.openings.length > 0 && h("section", null, h("h2", null, "Openings"), openings(p.openings)),
-  ].filter(Boolean);
+  ];
 }
 
 const stat = (label, value, note) =>
@@ -112,53 +124,32 @@ const trendText = (change) => {
   return `${change > 0 ? "up" : "down"} ${Math.abs(change)} in recent games`;
 };
 
-function weakness(t) {
-  const facts = [
-    t.missed && `missed ${t.missed} ${t.missed === 1 ? "time" : "times"}`,
-    t.allowed && `went against you ${t.allowed} ${t.allowed === 1 ? "time" : "times"}`,
-    t.found && `found ${t.found}`,
-  ].filter(Boolean);
-  const line = facts.join(", ");
-  return h(
-    "article",
-    { class: "weakness" },
-    h("h3", null, t.name, h("span", { title: "Winning chances lost" }, `−${Math.round(t.cost_per_game)} points a game`)),
-    h("p", { class: "quiet" }, `${line[0].toUpperCase()}${line.slice(1)}.`),
-    h("p", null, t.advice),
-    h(
-      "p",
-      { class: "examples" },
-      t.examples.map((e) =>
-        h("a", { href: `#/game/${e.game}/${e.ply}`, title: `Against ${e.opponent}` }, e.move),
-      ),
-    ),
-  );
-}
-
-function trend(points) {
-  const rows = points.filter((p) => p.accuracy !== null);
-  const low = Math.max(0, Math.min(...rows.map((r) => r.accuracy)) - 5);
+function chart(rows, margin, cap = Infinity) {
+  const values = rows.map((r) => r.value);
+  const low = Math.max(0, Math.floor(Math.min(...values) - margin));
+  const high = Math.min(cap, Math.ceil(Math.max(...values) + margin));
   const x = (i) => (rows.length > 1 ? (100 * i) / (rows.length - 1) : 50);
-  const y = (v) => 100 - (100 * (v - low)) / (100 - low);
+  const y = (v) => 100 - (100 * (v - low)) / (high - low);
   return h(
     "div",
     { class: "trend" },
-    h("span", { class: "axis top-label" }, "100"),
-    h("span", { class: "axis bottom-label" }, Math.round(low)),
+    h("span", { class: "axis top-label" }, high),
+    h("span", { class: "axis bottom-label" }, low),
     h(
       "div",
       { class: "plot" },
       svg(
         "svg",
         { viewBox: "0 0 100 100", preserveAspectRatio: "none", "aria-hidden": "true" },
-        svg("polyline", { points: rows.map((r, i) => `${x(i)},${y(r.accuracy)}`).join(" ") }),
+        svg("polyline", { points: rows.map((r, i) => `${x(i)},${y(r.value)}`).join(" ") }),
       ),
       rows.map((r, i) =>
-        h("a", {
-          href: `#/game/${r.game}`,
-          style: `left:${x(i)}%;top:${y(r.accuracy)}%`,
-          title: `${r.accuracy}${r.date ? ` on ${r.date}` : ""}`,
-          "aria-label": `Game ${i + 1}: accuracy ${r.accuracy}`,
+        h(r.href ? "a" : "span", {
+          class: "point",
+          href: r.href,
+          style: `left:${x(i)}%;top:${y(r.value)}%`,
+          title: `${r.value}${r.date ? ` on ${r.date}` : ""}`,
+          "aria-label": r.href && `Game ${i + 1}: ${r.value}`,
         }),
       ),
     ),

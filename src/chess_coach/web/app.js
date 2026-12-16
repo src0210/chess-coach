@@ -1,32 +1,51 @@
-import { h } from "./dom.js";
-import { gamesView } from "./games.js";
+import { h, me } from "./dom.js";
+import { historyView } from "./history.js";
+import { homeView, welcomeView } from "./home.js";
+import { chooseView, playView } from "./play.js";
 import { profileView } from "./profile.js";
 import { reviewView } from "./review.js";
+import { settingsView } from "./settings.js";
+import { skillsView, skillView } from "./skills.js";
 
 const view = document.getElementById("view");
 let cleanup = null;
 let visit = 0;
 
+// page -> [builder, the menu item it belongs to]
+const PAGES = {
+  "": [homeView, null],
+  play: [(id) => (id ? playView(id) : chooseView()), "play"],
+  history: [historyView, "history"],
+  game: [reviewView, "history"],
+  profile: [profileView, "profile"],
+  skills: [(key) => (key ? skillView(key) : skillsView()), "skills"],
+  settings: [settingsView, "settings"],
+};
+
 async function route() {
   const mine = ++visit;
   cleanup?.();
   cleanup = null;
-  const [page, id, ply] = location.hash.replace(/^#\/?/, "").split("/");
+  const [page, ...rest] = location.hash.replace(/^#\/?/, "").split("/");
+  const [build, section] = PAGES[page] || PAGES[""];
   for (const link of document.querySelectorAll("[data-nav]")) {
-    const current = link.dataset.nav === (page === "profile" ? "profile" : "games");
-    link.toggleAttribute("aria-current", current);
+    link.toggleAttribute("aria-current", link.dataset.nav === section);
   }
   try {
-    const build =
-      page === "game" ? reviewView(id, ply) : page === "profile" ? profileView() : gamesView();
-    const { element, stop } = await build;
+    const { element, stop } = await (me() ? build(...rest) : welcomeView());
     if (mine !== visit) return stop?.(); // the user has moved on
     view.replaceChildren(element);
+    scrollTo(0, 0);
     cleanup = stop;
   } catch (error) {
     if (mine !== visit) return;
     view.replaceChildren(
-      h("div", { class: "page" }, h("p", { class: "error", role: "alert" }, error.message)),
+      h(
+        "div",
+        { class: "page" },
+        h("p", { class: "error", role: "alert" }, error.message),
+        h("p", null, h("a", { href: "#/" }, "Back to the menu")),
+      ),
     );
   }
 }

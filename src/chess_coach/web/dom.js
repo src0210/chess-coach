@@ -13,8 +13,7 @@ function fill(element, props, children) {
   return element;
 }
 
-export const h = (tag, props, ...children) =>
-  fill(document.createElement(tag), props, children);
+export const h = (tag, props, ...children) => fill(document.createElement(tag), props, children);
 
 export const svg = (tag, props, ...children) =>
   fill(document.createElementNS(SVG, tag), props, children);
@@ -38,6 +37,7 @@ export async function api(path, body, method) {
 export const CLASSES = {
   brilliant: ["!!", "Brilliant"],
   great: ["!", "Great"],
+  tricky: ["◆", "Tricky"],
   best: ["★", "Best"],
   excellent: ["✓", "Excellent"],
   good: ["·", "Good"],
@@ -51,3 +51,24 @@ export const CLASSES = {
 
 export const badge = (kind) =>
   h("span", { class: `badge k-${kind}`, title: CLASSES[kind][1] }, CLASSES[kind][0]);
+
+export const rating = (value) =>
+  value !== null && h("span", { class: "rating", title: "Move rating" }, h("b", null, value), "/10");
+
+export const avatar = (bot) =>
+  h("img", { class: "avatar", src: `bots/${bot.id}.svg`, alt: "", width: 96, height: 96 });
+
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// What this browser remembers.
+const recall = (key, fallback) => localStorage.getItem(`coach.${key}`) ?? fallback;
+const store = (key, value) => localStorage.setItem(`coach.${key}`, value);
+export const me = () => recall("player", "");
+export const setMe = (name) => store("player", name);
+export const SPEEDS = { slow: ["Slow", 2000], normal: ["Normal", 1300], fast: ["Fast", 750] };
+export const speed = () => recall("speed", "normal");
+export const setSpeed = (value) => store("speed", value);
+export const showBest = () => recall("best", "on") === "on";
+export const setShowBest = (value) => store("best", value ? "on" : "off");
