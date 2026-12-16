@@ -7,7 +7,7 @@ from chess_coach.motifs import best_capture, material
 
 
 class FakeEngine:
-    def analyse(self, board, lines=3):
+    def analyse(self, board, lines=3, nodes=None):
         if over := finished(board):
             return over
         scored = []

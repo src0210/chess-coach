@@ -71,6 +71,15 @@ def captured_value(board: chess.Board, move: chess.Move) -> int:
     return value(board, move.to_square) if board.is_capture(move) else 0
 
 
+def is_recapture(board: chess.Board, move: chess.Move) -> bool:
+    """Whether the move takes back on the square where something was just taken."""
+    if not board.move_stack or board.peek().to_square != move.to_square:
+        return False
+    earlier = board.copy()
+    last = earlier.pop()
+    return earlier.is_capture(last) and board.is_capture(move)
+
+
 def exchange_gain(board: chess.Board, move: chess.Move) -> int:
     """Material the mover nets if both sides keep capturing on the target square."""
     gain = captured_value(board, move)
@@ -230,6 +239,21 @@ def _captures_later(moves, i: int, square: int, by: int | None = None) -> bool:
     )
 
 
+def _is_lost(moves, i: int, square: int) -> bool:
+    """Whether the piece on `square` is taken in the attacker's next two moves.
+
+    Follows the piece if it moves: a doomed piece often grabs something first.
+    """
+    where = square
+    for j in range(i + 1, min(i + 5, len(moves))):
+        ours = (j - i) % 2 == 0
+        if ours and moves[j].to_square == where:
+            return True
+        if not ours and moves[j].from_square == where:
+            where = moves[j].to_square
+    return False
+
+
 def _is_target(board: chess.Board, square: int, attacker_value: int) -> bool:
     """Worth attacking: the king, something dearer, or an undefended piece."""
     worth = value(board, square)
@@ -247,6 +271,8 @@ def _is_safe(after: chess.Board, square: int) -> bool:
 
 def _fork(boards, moves, sans, i) -> Motif | None:
     after, to = boards[i + 1], moves[i].to_square
+    if after.is_checkmate():
+        return None
     us = boards[i].turn
     worth = value(after, to)
     targets = [
@@ -256,8 +282,15 @@ def _fork(boards, moves, sans, i) -> Motif | None:
     ]
     if len(targets) < 2 or not _is_safe(after, to):
         return None
-    if not any(_captures_later(moves, i, s, by=to) for s in targets):
-        return None
+    if i + 1 < len(moves):
+        if moves[i + 1].to_square == to:
+            return None  # the attacker is simply taken: a trade, not a fork
+        if not any(
+            _captures_later(moves, i, s, by=to)
+            or (value(after, s) > worth and _is_lost(moves, i, s))
+            for s in targets
+        ):
+            return None
     targets.sort(key=lambda s: -value(after, s))
     names = [f"the {piece_on(after, s)}" for s in targets[:3]]
     listed = ", ".join(names[:-1]) + " and " + names[-1]
@@ -298,17 +331,23 @@ def _uncovered(before, after, moves, sans, i, slider) -> Motif | None:
 
 
 def _pin_or_skewer(boards, moves, sans, i) -> Motif | None:
-    before, after, to = boards[i], boards[i + 1], moves[i].to_square
+    after, to = boards[i + 1], moves[i].to_square
     them = after.turn
-    # Taking something whose defender is pinned and so cannot recapture.
-    if before.is_capture(moves[i]):
-        for defender in before.attackers(them, to):
-            if before.is_pinned(them, defender) and to not in before.pin(them, defender):
-                text = (
-                    f"{sans[i]} works because the {piece_on(before, defender)} "
-                    "is pinned to the king"
-                )
-                return Motif("pin", text, _names([defender, to]))
+    # Landing on a square whose guard is pinned and so cannot take back.
+    for defender in after.attackers(them, to):
+        if after.is_pinned(them, defender) and to not in after.pin(them, defender):
+            text = f"{sans[i]} works because the {piece_on(after, defender)} is pinned to the king"
+            return Motif("pin", text, _names([defender, to]))
+    # Piling up on a piece that is pinned and so cannot run.
+    for target in after.attacks(to):
+        if (
+            after.color_at(target) == them
+            and value(after, target) >= 3
+            and after.is_pinned(them, target)
+            and _captures_later(moves, i, target)
+        ):
+            text = f"{sans[i]} attacks the {piece_on(after, target)}, which is pinned to the king"
+            return Motif("pin", text, _names([to, target]))
     if after.piece_type_at(to) not in SLIDERS:
         return None
     for front in after.attacks(to):
@@ -409,7 +448,7 @@ def _trapped(boards, moves, sans, i) -> Motif | None:
             continue
         if after.is_pinned(them, target):
             continue
-        if not _captures_later(moves, i, target) or not _is_winnable(after, target):
+        if not _is_lost(moves, i, target) or not _is_winnable(after, target):
             continue
         if _is_winnable(boards[i], target):
             continue  # it was already lost before this move

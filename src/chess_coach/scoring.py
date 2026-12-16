@@ -40,9 +40,34 @@ def move_accuracy(loss: float) -> float:
     return max(0.0, min(100.0, raw))
 
 
-def move_rating(loss: float) -> float:
-    """Rates a move from 1 (game-losing) to 10 (nothing better)."""
-    return round(1 + 9 * move_accuracy(loss) / 100, 1)
+# Fixed ratings for moves that cost little or nothing. An ordinary good move sits
+# at 6 or 7, so there is room above it for the moves that are hard to find.
+RATINGS = {
+    "brilliant": 10.0,
+    "great": 9.0,
+    "tricky": 8.0,
+    "best": 7.0,
+    "excellent": 6.5,
+    "good": 6.0,
+}
+# Errors slide from the first rating down to the second as they cost more.
+ERROR_RATINGS = {  # label: (smallest loss, its rating, big loss, its rating)
+    "inaccuracy": (INACCURACY_LOSS, 5.5, MISTAKE_LOSS, 4.5),
+    "mistake": (MISTAKE_LOSS, 4.0, BLUNDER_LOSS, 3.0),
+    "miss": (MISTAKE_LOSS, 4.0, 40.0, 2.0),
+    "blunder": (BLUNDER_LOSS, 2.5, 45.0, 1.0),
+}
+
+
+def move_rating(label: str, loss: float) -> float | None:
+    """Rates a move from 1 to 10. Book and forced moves get no rating."""
+    if label in RATINGS:
+        return RATINGS[label]
+    if label not in ERROR_RATINGS:
+        return None
+    small, high, big, low = ERROR_RATINGS[label]
+    share = min(1.0, max(0.0, (loss - small) / (big - small)))
+    return round(high + share * (low - high), 1)
 
 
 def losses(white_win: list[float], white: bool, white_first: bool = True) -> list[float]:

@@ -89,18 +89,22 @@ def _weak_pawns(board: chess.Board, color: bool) -> float:
 
 def _passed_pawns(board: chess.Board, color: bool) -> float:
     total = 0.0
-    enemies = board.pieces(chess.PAWN, not color)
     for square in board.pieces(chess.PAWN, color):
-        file, rank = chess.square_file(square), chess.square_rank(square)
-        blocked = any(
-            abs(chess.square_file(e) - file) <= 1
-            and (chess.square_rank(e) > rank if color else chess.square_rank(e) < rank)
-            for e in enemies
-        )
-        if not blocked:
-            advanced = rank if color else 7 - rank
-            total += advanced / 3
+        if is_passed(board, square):
+            rank = chess.square_rank(square)
+            total += (rank if color else 7 - rank) / 3
     return total
+
+
+def is_passed(board: chess.Board, square: int) -> bool:
+    """Whether no enemy pawn can stop or take the pawn on `square`."""
+    color = board.color_at(square)
+    file, rank = chess.square_file(square), chess.square_rank(square)
+    return not any(
+        abs(chess.square_file(e) - file) <= 1
+        and (chess.square_rank(e) > rank if color else chess.square_rank(e) < rank)
+        for e in board.pieces(chess.PAWN, not color)
+    )
 
 
 def _activity(board: chess.Board, color: bool) -> float:

@@ -11,16 +11,18 @@ from statistics import fmean
 import chess
 import chess.pgn
 
-from chess_coach import elo, motifs, openings, positional, scoring
+from chess_coach import elo, motifs, openings, positional, scoring, story
+from chess_coach.commentary import Narrator
 from chess_coach.engine import EnginePool, Evaluation, Line
 
-REVIEW_VERSION = 1
-MAX_KEY_MOMENTS = 8
+REVIEW_VERSION = 2
+TRICKY_MARGIN = 5.0  # a best move this far ahead of the next one is easy to get wrong
 
 # Best to worst, as shown in summaries.
 CLASSES = (
     "brilliant",
     "great",
+    "tricky",
     "best",
     "excellent",
     "good",
@@ -119,12 +121,15 @@ def build_review(
     """The part of a review that needs no engine."""
     white_first = boards[0].turn == chess.WHITE
     speed = elo.speed_of(game.headers.get("TimeControl"))
-    opening, book_until = _opening(boards)
+    opening, book_until, names = _opening(boards)
+    narrator = Narrator(user_color, seed=sum(m.to_square for m in moves))
 
     records = []
     for i, move in enumerate(moves):
         records.append(
-            _review_move(i, move, boards, evaluations, records, i < book_until, user_color)
+            _review_move(
+                i, move, boards, evaluations, records, i < book_until, narrator, names.get(i + 1)
+            )
         )
 
     white_cp = [e.capped_cp for e in evaluations]
@@ -133,6 +138,7 @@ def build_review(
     for color in ("white", "black"):
         white = color == "white"
         own = [r for r in records if r["color"] == color]
+        rated = [r["rating"] for r in own if r["rating"] is not None]
         estimate = score = None
         if len(own) >= elo.MIN_MOVES:
             score = elo.game_score(elo.features(white_cp, white, speed, white_first))
@@ -142,7 +148,7 @@ def build_review(
         players[color] = {
             "name": game.headers.get(color.capitalize(), "?"),
             "accuracy": None if accuracy is None else round(accuracy, 1),
-            "move_rating": round(fmean(r["rating"] for r in own), 1) if own else None,
+            "move_rating": round(fmean(rated), 1) if rated else None,
             "elo": estimate,
             "elo_score": score,
             "counts": {c: counts[c] for c in CLASSES},
@@ -156,23 +162,26 @@ def build_review(
         "speed": speed,
         "opening": opening,
         "players": players,
-        "key_moments": _key_moments(records, user_color),
+        "key_moments": story.key_moments(records, boards, white_win, opening, user_color),
         "positions": [position_to_dict(b, e) for b, e in zip(boards, evaluations, strict=True)],
         "moves": records,
     }
 
 
-def _opening(boards) -> tuple[dict | None, int]:
-    """The last named opening reached, and how many moves were still in the book."""
-    named, last = None, 0
+def _opening(boards) -> tuple[dict | None, int, dict[int, str]]:
+    """The opening, how many moves stayed in the book, and the names by ply."""
+    named, last, names = None, 0, {}
     if boards[0].fen() != chess.STARTING_FEN:
-        return None, 0
+        return None, 0, names
     for i, board in enumerate(boards[1:41], start=1):
         if not openings.is_book(board):
             continue
         last = i
-        named = openings.name_of(board) or named
-    return ({"eco": named[0], "name": named[1]} if named else None), last
+        found = openings.name_of(board)
+        if found and (named is None or found[1] != named["name"]):
+            named = {"eco": found[0], "name": found[1], "ply": i}
+            names[i] = found[1]
+    return named, last, names
 
 
 def _phases(own: list[dict]) -> dict:
@@ -211,7 +220,30 @@ def position_to_dict(board: chess.Board, evaluation: Evaluation) -> dict:
     }
 
 
-def _review_move(i, move, boards, evaluations, earlier, in_book, user_color) -> dict:
+def judge_move(
+    board: chess.Board, move: chess.Move, before: Evaluation, after: Evaluation, voice: str | None
+) -> dict:
+    """Reviews one move on its own, e.g. while exploring or during a game."""
+    following = board.copy()
+    following.push(move)
+    in_book = openings.is_book(following)
+    named = openings.name_of(following)
+    seed = move.from_square + move.to_square
+    record = _review_move(
+        0,
+        move,
+        [board, following],
+        [before, after],
+        [],
+        in_book,
+        Narrator(voice, seed),
+        named[1] if named else None,
+    )
+    record["position"] = position_to_dict(following, after)
+    return record
+
+
+def _review_move(i, move, boards, evaluations, earlier, in_book, narrator, opening=None) -> dict:
     board, after = boards[i], boards[i + 1]
     before_eval, after_eval = evaluations[i], evaluations[i + 1]
     white = board.turn == chess.WHITE
@@ -249,7 +281,7 @@ def _review_move(i, move, boards, evaluations, earlier, in_book, user_color) -> 
         "san": board.san(move),
         "uci": move.uci(),
         "class": kind,
-        "rating": scoring.move_rating(loss),
+        "rating": scoring.move_rating(kind, loss),
         "accuracy": round(scoring.move_accuracy(loss), 1),
         "loss": round(loss, 1),
         "win_before": round(win_before, 1),
@@ -261,7 +293,7 @@ def _review_move(i, move, boards, evaluations, earlier, in_book, user_color) -> 
         "found": [m.to_dict() for m in found],
         "positional": position_theme,
     }
-    record["comment"] = _comment(record, user_color)
+    record["comment"] = narrator.comment(record, board, move, opening)
     return record
 
 
@@ -291,7 +323,7 @@ def classify(
     if board.legal_moves.count() == 1:
         return "forced"
     if board.san(move).endswith("#"):
-        return "best"
+        return "great"
     if before.best is None:
         return "good"  # already a dead draw, so nothing was at stake
     if in_book and loss < scoring.MISTAKE_LOSS:
@@ -316,10 +348,12 @@ def classify(
     if win_after >= 50 and next_best < 90 and is_sacrifice(board, move):
         return "brilliant"
     obvious = motifs.captured_value(board, move) and motifs.exchange_gain(board, move) >= 1
-    only_good = before.best.win_for(white) - next_best >= scoring.MISTAKE_LOSS
-    simple = obvious or board.is_check() or _is_recapture(board, move)
-    if is_best and only_good and not simple:
+    margin = before.best.win_for(white) - next_best
+    simple = obvious or board.is_check() or motifs.is_recapture(board, move)
+    if is_best and not simple and margin >= scoring.MISTAKE_LOSS:
         return "great"
+    if is_best and not simple and margin >= TRICKY_MARGIN:
+        return "tricky"
     return "best" if is_best else "excellent"
 
 
@@ -354,15 +388,6 @@ def _can_be_won(board: chess.Board, square: int) -> bool:
     return any(motifs.exchange_gain(passed, m) >= 1 for m in captures)
 
 
-def _is_recapture(board: chess.Board, move: chess.Move) -> bool:
-    return bool(
-        board.move_stack
-        and board.is_capture(move)
-        and board.peek()
-        and board.peek().to_square == move.to_square
-    )
-
-
 def _was_already_threatened(board: chess.Board, reply: chess.Move) -> bool:
     """Whether the opponent's reply would have won material even before the move."""
     if board.is_check():
@@ -382,73 +407,3 @@ def _positional_theme(board, after, best, after_eval, white, phase) -> str | Non
     played_end = motifs.play(after, reply[:4])[-1]
     best_end = motifs.play(board, best.moves[:5])[-1]
     return positional.compare(played_end, best_end, white, phase)
-
-
-def _key_moments(records: list[dict], user_color: str | None) -> list[int]:
-    """Plies worth stopping at: the costliest errors and the finest moves."""
-
-    def weight(r):
-        if r["class"] == "brilliant":
-            return 40
-        if r["class"] == "great":
-            return 12
-        return r["loss"] if r["class"] in ("mistake", "miss", "blunder") else 0
-
-    pool = [r for r in records if user_color in (None, r["color"]) and weight(r)]
-    pool.sort(key=lambda r: (-weight(r), r["ply"]))
-    return sorted(r["ply"] for r in pool[:MAX_KEY_MOMENTS])
-
-
-def _comment(r: dict, user_color: str | None) -> str:
-    """One to three sentences on a move, built only from what the analysis found."""
-    mine = r["color"] == user_color
-    if user_color is None:
-        who, other = ("White", "Black") if r["color"] == "white" else ("Black", "White")
-        whose = who + "'s"
-    else:
-        who, other = ("You", "your opponent") if mine else ("Your opponent", "you")
-        whose = "your" if mine else "their"
-    kind, best = r["class"], r["best"]
-    chances = f"{whose} winning chances"
-    chances = chances[0].upper() + chances[1:]
-    drop = f"{chances} went from {r['win_before']:.0f}% to {r['win_after']:.0f}%."
-
-    if r["san"].endswith("#"):
-        return "Checkmate."
-    if kind == "forced":
-        return "The only legal move."
-    if kind == "book":
-        return "A known opening move."
-    if kind in ("brilliant", "great", "best", "excellent", "good"):
-        start = {
-            "brilliant": "A sound sacrifice, and the position holds up.",
-            "great": "The only move that keeps the position. Everything else is clearly worse.",
-            "best": "The engine's first choice.",
-            "excellent": f"Nearly as good as {best}.",
-            "good": f"Fine, though {best} was a little better." if best else "Fine.",
-        }[kind]
-        if r["found"]:
-            start += f" {r['found'][0]['text']}."
-        return start
-
-    parts = []
-    missed = r["missed"][0]["text"] if r["missed"] else None
-    allowed = next((m["text"] for m in r["allowed"] if m["key"] != "ignored_threat"), None)
-    ignored = any(m["key"] == "ignored_threat" for m in r["allowed"])
-    if kind == "miss":
-        lead = other[0].upper() + other[1:]
-        parts.append(f"{lead} had just slipped, and this lets the chance go.")
-    if allowed and (r["win_after"] < 50 or not missed):
-        parts.append(f"This allows a strong reply: {allowed}.")
-        if ignored:
-            parts.append("That threat was already on the board.")
-        parts.append(f"{best} was better.")
-    elif missed:
-        parts.append(f"{who} had something better: {missed}.")
-    elif r["positional"]:
-        effect = positional.TEXTS[r["positional"]].format(whose=whose)
-        parts.append(f"Compared with {best}, this {effect}.")
-    else:
-        parts.append(f"{best} was better.")
-    parts.append(drop)
-    return " ".join(parts)

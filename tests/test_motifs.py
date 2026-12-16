@@ -3,7 +3,7 @@
 import chess
 import pytest
 
-from chess_coach.motifs import best_capture, exchange_gain, find_motifs
+from chess_coach.motifs import best_capture, exchange_gain, find_motifs, is_recapture
 
 
 def keys(fen, line, mate=None, paid=0):
@@ -59,3 +59,24 @@ def test_exchange_gain_counts_recaptures():
     defended = chess.Board("4k3/8/2p5/3r4/8/8/8/3QK3 w - - 0 1")
     assert exchange_gain(defended, chess.Move.from_uci("d1d5")) == 5 - 9
     assert best_capture(defended)[0] == 0
+
+
+def test_a_fork_that_is_simply_taken_is_not_a_fork():
+    # Same knight on c7, but now a bishop takes it.
+    fen = "r3k3/4b3/3b4/3N4/8/8/8/4K3 w - - 0 1"
+    assert "fork" not in keys(fen, ["d5c7", "d6c7"])
+
+
+def test_a_piece_is_trapped_when_every_retreat_loses_it():
+    # Black's pawns shut in the b3 bishop. It can grab a pawn first, but it is still lost.
+    fen = "4k3/8/8/1pp5/8/1B6/P1P5/4K3 b - - 0 1"
+    assert "trapped_piece" in keys(fen, ["c5c4", "b3c4", "b5c4"])
+
+
+def test_taking_back_needs_something_to_have_been_taken():
+    board = chess.Board("4k3/8/8/3b4/8/8/8/3RK3 b - - 0 1")
+    board.push_uci("d5c6")
+    assert not is_recapture(board, chess.Move.from_uci("d1d8"))
+    board = chess.Board("4k3/8/2p5/3n4/4P3/8/8/4K3 w - - 0 1")
+    board.push_uci("e4d5")
+    assert is_recapture(board, chess.Move.from_uci("c6d5"))

@@ -38,13 +38,14 @@ def test_review_is_complete_and_json_ready():
     blunder, mate = review["moves"][5], review["moves"][6]
     assert blunder["class"] == "blunder"
     assert "mate_in_one" in {m["key"] for m in blunder["allowed"]}
-    assert blunder["comment"].startswith("This allows")
-    assert "Your winning chances" in blunder["comment"]
-    assert mate["comment"] == "Checkmate."
-    assert mate["rating"] == 10
+    assert "Qxf7# is checkmate" in blunder["comment"]
+    assert "%" in blunder["comment"]
+    assert mate["class"] == "great"
+    assert mate["rating"] == 9
     assert review["positions"][-1]["mate"] == 0
-    assert 6 in review["key_moments"]
-    assert 7 not in review["key_moments"]  # the opponent's move
+    moments = {m["ply"]: m["title"] for m in review["key_moments"]}
+    assert moments[0] == "The start"
+    assert {6, 7} <= set(moments)  # the blunder and the finish
 
 
 def test_short_games_get_no_elo():

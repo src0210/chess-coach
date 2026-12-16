@@ -15,11 +15,22 @@ def test_mate_scores_for_the_side_that_is_mating():
     assert scoring.to_centipawns(None, 0) == -1000
 
 
-def test_move_rating_runs_from_ten_down_to_one():
-    assert scoring.move_rating(0) == 10
-    assert scoring.move_rating(100) == 1
-    ratings = [scoring.move_rating(x) for x in range(0, 100, 5)]
+def test_move_rating_follows_the_scale():
+    order = ["brilliant", "great", "tricky", "best", "excellent", "good"]
+    assert [scoring.move_rating(label, 0) for label in order] == [10, 9, 8, 7, 6.5, 6]
+    assert scoring.move_rating("inaccuracy", 7.5) == 5
+    assert scoring.move_rating("mistake", 10) == 4
+    assert scoring.move_rating("mistake", 15) == 3
+    assert scoring.move_rating("blunder", 100) == 1
+    errors = [("inaccuracy", 5), ("inaccuracy", 9), ("mistake", 11), ("mistake", 14)]
+    errors += [("blunder", 15), ("blunder", 30), ("blunder", 60)]
+    ratings = [scoring.move_rating(*e) for e in errors]
     assert ratings == sorted(ratings, reverse=True)
+
+
+def test_moves_that_say_nothing_about_skill_are_not_rated():
+    assert scoring.move_rating("book", 0) is None
+    assert scoring.move_rating("forced", 0) is None
 
 
 def test_losses_belong_to_the_side_that_moved():
