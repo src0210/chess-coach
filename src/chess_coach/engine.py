@@ -94,14 +94,16 @@ class EnginePool:
         engine.configure({"Threads": 1, "Hash": 32})
         return engine
 
-    def analyse(self, board: chess.Board, lines: int = DEFAULT_LINES) -> Evaluation:
+    def analyse(
+        self, board: chess.Board, lines: int = DEFAULT_LINES, nodes: int | None = None
+    ) -> Evaluation:
         if over := finished(board):
             return over
         engine = self._idle.get()
         try:
             infos = engine.analyse(
                 board,
-                chess.engine.Limit(nodes=self.nodes),
+                chess.engine.Limit(nodes=nodes or self.nodes),
                 multipv=lines,
                 game=object(),  # clears the hash, so results don't depend on history
             )

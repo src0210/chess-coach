@@ -24,7 +24,7 @@ chess-coach = "chess_coach.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-chess_coach = ["data/*", "web/*"]
+chess_coach = ["data/*", "web/*", "web/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

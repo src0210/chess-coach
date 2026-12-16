@@ -110,8 +110,15 @@ def game_score(feature_row: list[float], model: dict | None = None) -> float:
     return m["bias"] + sum(w * x for w, x in zip(m["weights"], feature_row))
 
 
-def combine(scores: list[float], model: dict | None = None) -> EloEstimate | None:
+LEVEL_SD = 300  # how far off people's own idea of their level tends to be (assumed)
+
+
+def combine(
+    scores: list[float], model: dict | None = None, level: float | None = None
+) -> EloEstimate | None:
     """Best estimate from one or more games' scores.
+
+    Starts from the average player, or from `level` if the player told us theirs.
 
     Each score is read as signal = a + b * rating + noise. The noise has a part
     that averages out over games and a part that is fixed per player, so the
@@ -122,10 +129,11 @@ def combine(scores: list[float], model: dict | None = None) -> EloEstimate | Non
     m = model or _model()
     n = len(scores)
     noise = m["player_var"] + m["game_var"] / n
-    prior = 1 / m["rating_sd"] ** 2
+    centre, spread = (level, LEVEL_SD) if level else (m["rating_mean"], m["rating_sd"])
+    prior = 1 / spread**2
     precision = prior + m["slope"] ** 2 / noise
     signal = (fmean(scores) - m["intercept"]) * m["slope"] / noise
-    rating = (m["rating_mean"] * prior + signal) / precision
+    rating = (centre * prior + signal) / precision
     half = 1.2816 * math.sqrt(1 / precision)
     return EloEstimate(
         rating=int(round(rating, -1)),

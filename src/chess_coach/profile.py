@@ -12,12 +12,17 @@ MAX_EXAMPLES = 5
 WINNING, LOSING = 80, 20  # win% that counts as a won or lost position
 
 
-def build_profile(games: list[dict]) -> dict:
-    """`games` are {"id", "color", "date", "opponent", "review"}, oldest first."""
+def build_profile(
+    games: list[dict], level: float | None = None, examples: int = MAX_EXAMPLES
+) -> dict:
+    """`games` are {"id", "color", "date", "opponent", "review"}, oldest first.
+
+    `level` is the rating the player gave themselves, used as a starting point.
+    """
     sides = [_side(g) for g in games]
     scores = [s["elo_score"] for s in sides if s["elo_score"] is not None]
-    estimate = elo.combine(scores)
-    themes = _themes(games)
+    estimate = elo.combine(scores, level=level)
+    themes = _themes(games, examples)
     return {
         "games": len(games),
         "results": _results(games),
@@ -116,7 +121,7 @@ def _conversion(games) -> dict:
     return {"winning": ahead, "converted": converted, "losing": behind, "saved": saved}
 
 
-def _themes(games) -> list[dict]:
+def _themes(games, max_examples: int) -> list[dict]:
     """One row per theme: how often it was found, missed and allowed, and its cost.
 
     A costly move can show several themes. Its cost is shared between them, so the
@@ -149,6 +154,9 @@ def _themes(games) -> list[dict]:
                         "move": f"{move['number']}{'.' if move['color'] == 'white' else '...'}"
                         f"{move['san']}",
                         "loss": move["loss"],
+                        "fen": game["review"]["positions"][move["ply"] - 1]["fen"],
+                        "comment": move["comment"],
+                        "color": move["color"],
                     }
                 )
     result = []
@@ -177,7 +185,7 @@ def _themes(games) -> list[dict]:
                 "allowed": row["allowed"],
                 "find_rate": find_rate,
                 "cost_per_game": round(row["cost"] / len(games), 1),
-                "examples": row["examples"][:MAX_EXAMPLES],
+                "examples": row["examples"][:max_examples],
             }
         )
     return sorted(result, key=lambda t: (-t["cost_per_game"], t["name"]))

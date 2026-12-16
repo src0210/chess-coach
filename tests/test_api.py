@@ -16,13 +16,6 @@ def pgn(n=1):
     return GAME.format(n=n) + MOVES
 
 
-@pytest.fixture
-def client(tmp_path):
-    app = create_app(tmp_path / "coach.db", engine=FakeEngine())
-    yield TestClient(app)
-    app.state.coach.close()
-
-
 def wait_for(client, game_id):
     for _ in range(200):
         game = client.get(f"/api/games/{game_id}").json()
@@ -85,7 +78,9 @@ def test_position_and_try(client):
     fen = "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4"
     position = client.post("/api/position", json={"fen": fen}).json()
     assert position["lines"][0]["san"] == ["Qxf7#"]
-    assert client.post("/api/try", json={"fen": fen, "move": "h5f7"}).json()["is_best"]
+    mate = client.post("/api/try", json={"fen": fen, "move": "h5f7"}).json()
+    assert mate["good"] and mate["san"] == mate["best"] == "Qxf7#"
+    assert mate["position"]["lines"] == []  # nothing left to play
     assert not client.post("/api/try", json={"fen": fen, "move": "h5f3"}).json()["good"]
     assert client.post("/api/try", json={"fen": fen, "move": "h5a1"}).status_code == 422
     assert client.post("/api/position", json={"fen": "nope"}).status_code == 422
