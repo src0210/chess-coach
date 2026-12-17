@@ -22,7 +22,7 @@
 5. `commentary.py` words the comment for each move, and `story.py` picks the key moments.
 6. `elo.py` estimates strength, and `profile.py` adds up many reviews.
 
-Games against bots run through `games.py` (rules), `bots.py` (the opponents) and `rating.py` (the player's rating). `puzzles.py` serves practice by theme. Reviews carry a version: when it goes up, old reviews are redone the next time the server starts.
+Games against bots run through `games.py` (rules), `bots.py` (the opponents), `human.py` (how people choose moves) and `rating.py` (the player's rating). `puzzles.py` serves practice by theme. Reviews carry a version: when it goes up, old reviews are redone the next time the server starts.
 
 ## Move ratings and labels
 
@@ -42,47 +42,89 @@ Within a range, the rating falls as the move costs more.
 | Tricky | The same, but with the other options 5 to 10 points worse |
 | Brilliant | A near-best move that gives up real material, without being lost afterwards or easily winning anyway |
 
+## Game rating
+
+The score out of 10 for a whole game is not an average of its moves, because most moves in any game are ordinary. `scoring.game_rating` starts from how good the sound moves were. Each error then takes away a share of that, and worse errors take more. Great, tricky and brilliant moves win some of it back, or lift a clean game further.
+
+| Game | Rating |
+|---|---|
+| All best moves | about 9.4 |
+| All excellent moves | about 8.8 |
+| Three blunders in 30 moves | about 3 |
+
+Longer games have more chances for errors, so error costs are scaled by length. On about 50,000 Lichess player-games, the average and the spread were nearly the same from 15 moves to over 50. The profile's "average move rating" is still a plain average.
+
 ## Key moments and comments
 
 Stepping through the key moments should be enough to follow a game. They always include the start, the point where the opening gets its name, the move into the endgame and the finish. The biggest swings come next, about one per eight half-moves (3 to 16). Any gap longer than 10 half-moves is then filled with its most eventful move.
 
-Comments are built from facts about the position, then worded in one of several ways. Each game works through the wordings in turn, so it doesn't repeat itself and always reads the same when reopened.
+Comments are built from facts about the position, then worded in one of several ways. Each game works through the wordings in turn, so it doesn't repeat itself and always reads the same when reopened. The coach speaks in the first person, with separate wordings for the player's own moves and the opponent's. It opens with a greeting and closes with a highlight and one thing to work on.
+
+After an error, a green arrow shows the better move. If the same piece should have gone elsewhere, the arrow starts where the player put it. Otherwise it starts from the piece that should have moved.
+
+## Rating scale
+
+Every rating is on the Chess.com rapid scale. The data comes from Lichess, whose numbers run higher, so `scale.py` converts them with [ChessGoals' comparison table](https://chessgoals.com/rating-comparison/) (July 2026). Lichess rapid 1500 is about 1100 on Chess.com. The conversion is an average over many players, so it can be off for any one person. Bullet games use the blitz column, which is approximate.
 
 ## Two strength numbers
 
 - **Rating** comes from results against the bots (Glicko-1). It starts at the level the player picks and settles with more games. Coached games don't count.
-- **Moves play like** comes from the quality of the moves, as described below. The level the player picked is its starting assumption, with a spread of 300. That spread is a judgement, not a measurement.
+- **Moves play like** comes from the quality of the moves, as described below. The level the player picked is its starting assumption, with a spread of 300. Imported games use the rating written in the PGN instead, converted if the game is from Lichess. That spread is a judgement, not a measurement.
 
 ## Elo estimate
 
 `scripts/calibrate_elo.py` fits it on 59,604 player-games from the October 2026 Lichess database that carry engine evaluations. Testing used 15,268 player-games by different players.
 
-- The first version used only accuracy, average loss and error rates. It was barely better than guessing (307 against 343) and **didn't improve with more games**. Adding phase-by-phase precision more than doubled the variance explained.
+- The first version used only accuracy, average loss and error rates. It was barely better than guessing and **didn't improve with more games**. Adding phase-by-phase precision more than doubled the variance explained.
 - Boosted trees did only slightly better than the linear model (R² 0.31 against 0.28), so the linear one stayed.
 - The result and the opponent's accuracy are left out on purpose. They would help on rated games, where opponents are matched, but mislead against bots.
 - Noise is split into a per-game part, which averages out, and a per-player part, which doesn't. That keeps the range honest with many games.
-- Our evaluations are shallower than Lichess's. On 24 games (`scripts/compare_engines.py`), accuracy correlated at 0.99 with no real bias, and Elo estimates differed by 69 on average.
+- Our evaluations are shallower than Lichess's. On 24 games (`scripts/compare_engines.py`), accuracy correlated at 0.99 with no real bias, and Elo estimates differed by 69 points on average (measured before the change of scale).
+
+On held-out players:
+
+| Games used | Average error | Error if you always guess the mean | Real rating inside the 80% range |
+|---|---|---|---|
+| 1 | 342 | 419 | 81% |
+| 2 | 327 | 431 | 79% |
+| 3 | 317 | 453 | 77% |
+| 5 | 299 | 479 | 82% |
+| 8 | 301 | 518 | 80% |
+
+The errors are larger than in the first version because ratings are more spread out on the Chess.com scale. Compared with guessing, the estimate does slightly better than before.
 
 ## Bots
 
-Stockfish scores up to 40 moves, then each bot misjudges them by a random amount, in points of win chances. Less noise makes a stronger bot. A small bonus for the kind of move it likes gives each bot its style. Stockfish's own strength setting isn't used, because it starts at 1320 and is tuned against other engines.
+The first bots took Stockfish's moves and misjudged them at random. They mixed pointless moves with perfect ones, which is not how people play. Bots now choose moves the way people of a given rating do.
 
-`scripts/calibrate_bots.py` has neighbouring bots play each other and runs the Elo estimate on their moves. The noise values come from one curve fitted through all nine bots, not from adjusting each bot to its own noisy result. Results over 24 games per pair:
+`human.py` scores each legal move on 33 features: how good it is, and what makes it natural or easy to miss (captures, checks, development, retreats and so on). The weights change smoothly with rating. `scripts/fit_human.py` fits them on 34,135 positions from real Lichess games by players rated 200 to 2500.
 
-| Bot | Label | Noise | Plays like | Score against the next bot |
-|---|---|---|---|---|
-| Pip | 500 | 13.0 | 483 ± 130 | 8% |
-| Dottie | 700 | 11.4 | 620 ± 79 | 12% |
-| Jasper | 900 | 10.0 | 994 ± 85 | 38% |
-| Gus | 1100 | 8.9 | 1113 ± 91 | 27% |
-| Rosa | 1300 | 7.8 | 1264 ± 97 | 35% |
-| Kit | 1500 | 6.9 | 1682 ± 85 | 33% |
-| Otto | 1750 | 5.9 | 1859 ± 106 | 23% |
-| Mirela | 2000 | 5.1 | 2112 ± 104 | 25% |
-| Vesper | 2400 | 3.9 | 2290 ± 126 | |
+On held-out positions, the model's first choice is the person's move 36–44% of the time, against 29–42% for Stockfish's. It also blunders about as often as people do (8.1% against 8.9% at 1100–1400).
 
-The ± is one standard error. The Elo estimate was fitted on games between people, so it is only a guide for bots.
+Each bot has four settings:
 
+- `plays_at`: the rating whose habits it copies.
+- `care`: how strongly it avoids costly moves. Stronger bots need it, because the model alone is too loose at the top.
+- A style: a small bonus for the kinds of move it likes.
+- An opening repertoire.
+
+`scripts/calibrate_bots.py` has neighbouring bots play each other and runs the Elo estimate on their moves. "Swing" is how much a bot varies from game to game, compared with a person (1.0 is the same).
+
+| Bot | Label | `plays_at` | `care` | Plays like | Swing | Score against the next bot |
+|---|---|---|---|---|---|---|
+| Pip | 500 | 250 | 0.0 | 542 ± 99 | 0.81 | 35% |
+| Dottie | 700 | 600 | 0.0 | 651 ± 74 | 0.86 | 25% |
+| Jasper | 900 | 800 | 0.2 | 885 ± 85 | 1.00 | 52% |
+| Gus | 1100 | 1000 | 0.2 | 1230 ± 80 | 0.94 | 29% |
+| Rosa | 1300 | 1200 | 0.4 | 1485 ± 94 | 1.10 | 46% |
+| Kit | 1500 | 1400 | 0.35 | 1700 ± 90 | 1.06 | 33% |
+| Otto | 1750 | 1650 | 0.6 | 1912 ± 90 | 1.06 | 27% |
+| Mirela | 2000 | 1900 | 1.2 | 1970 ± 83 | 0.98 | 25% |
+| Vesper | 2400 | 2300 | 10.0 | 2032 ± 104 | 0.86 |  |
+
+Each pair played 24 games. The ± is one standard error. The Elo estimate was fitted on games between people, so it is only a guide for bots.
+
+Rosa, Kit and Otto measured 160 to 200 above their labels, and Vesper about 370 below. Raising Vesper's `care` from 5 to 10 gave no measurable gain (2177, then 2032), so a stronger Vesper probably needs something other than more `care`. Jasper and Gus were level over their 24 games.
 ## Tactic detection
 
 `scripts/evaluate_motifs.py` scores the detectors on Lichess puzzles. They were tuned on one sample of 20,000; these numbers are from a fresh one (`--seed 11`):

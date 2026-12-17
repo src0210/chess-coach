@@ -38,6 +38,8 @@ POST /api/games
 
 Or send `"pgn"` in place of `"moves"`. The review runs in the background. Poll `GET /api/games/{id}` until `status` is `done`.
 
+Each move in a review has a label, a rating, a comment and `best_uci`, the move the coach preferred. Each player has a `game_rating` out of 10. `greeting` and `farewell` are what the coach says at the start and end. If the PGN has ratings (`WhiteElo`, `BlackElo`), the Elo estimate starts from them. They are read as Chess.com ratings unless `Site` is Lichess.
+
 **From a photo**, send the FEN that the recogniser produced:
 
 ```
@@ -63,7 +65,7 @@ POST /api/try        {"fen": "...", "move": "g1f3", "voice": "white"}
 
 The answer has the same shape as a move in a review, plus `good` and the new `position`. `voice` is the side the comment speaks to.
 
-`GET /api/profile?player=Sam` returns the profile across games. Full request and response details are at `/docs` while the server runs.
+`GET /api/profile?player=Sam` returns the profile across games. `GET /api/skills?player=Sam` lists the skills, each with a `level`: beginner, intermediate or advanced. Full request and response details are at `/docs` while the server runs.
 
 ## Before shipping an app
 
