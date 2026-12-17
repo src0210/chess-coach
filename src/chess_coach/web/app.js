@@ -1,4 +1,5 @@
 import { h, me } from "./dom.js";
+import { friendBoardView, friendsView } from "./friends.js";
 import { historyView } from "./history.js";
 import { homeView, welcomeView } from "./home.js";
 import { chooseView, playView } from "./play.js";
@@ -15,6 +16,7 @@ let visit = 0;
 const PAGES = {
   "": [homeView, null],
   play: [(id) => (id ? playView(id) : chooseView()), "play"],
+  friends: [(page) => (page === "board" ? friendBoardView() : friendsView()), "friends"],
   history: [historyView, "history"],
   game: [reviewView, "history"],
   profile: [profileView, "profile"],

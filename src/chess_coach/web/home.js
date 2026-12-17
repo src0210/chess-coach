@@ -106,6 +106,7 @@ export async function homeView() {
         ),
         item("#/skills", "Skills", "Practise what your games say you need", "wN"),
         item("#/profile", "Profile", "Your rating, strengths and openings", "wK"),
+        item("#/friends", "Friends", "Share a screen and play each other", "wB"),
         item("#/settings", "Settings", "Name, playback speed and hints", "wP"),
       ),
     ),

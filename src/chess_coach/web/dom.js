@@ -72,3 +72,6 @@ export const speed = () => recall("speed", "normal");
 export const setSpeed = (value) => store("speed", value);
 export const showBest = () => recall("best", "on") === "on";
 export const setShowBest = (value) => store("best", value ? "on" : "off");
+// A game between two people sharing this screen, until it is finished and saved.
+export const friendly = () => JSON.parse(recall("friendly", "null"));
+export const setFriendly = (game) => store("friendly", JSON.stringify(game));
