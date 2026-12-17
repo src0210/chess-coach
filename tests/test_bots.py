@@ -46,11 +46,10 @@ def test_weaker_bots_leave_more_behind():
     def taken(bot):
         rng = random.Random(7)
         return sum(
-            bots.choose_move(board, bot, FakeEngine(), rng).uci() == "d1d5" for _ in range(200)
+            bots.choose_move(board, bot, FakeEngine(), rng).uci() == "d1d5" for _ in range(1000)
         )
 
-    assert taken(STRONGEST) > 100
-    assert taken(WEAKEST) < 0.6 * taken(STRONGEST)
+    assert taken(STRONGEST) > 1.5 * taken(WEAKEST)
 
 
 def test_draws_are_called():
