@@ -80,3 +80,8 @@ def test_taking_back_needs_something_to_have_been_taken():
     board = chess.Board("4k3/8/2p5/3n4/4P3/8/8/4K3 w - - 0 1")
     board.push_uci("e4d5")
     assert is_recapture(board, chess.Move.from_uci("c6d5"))
+
+
+def test_a_fork_still_counts_when_the_queen_gives_herself_up_for_it():
+    fen = "r4rk1/p5p1/2p4p/3q2bP/3N2B1/2P2R1K/1P4Q1/8 w - - 6 37"
+    assert "fork" in keys(fen, ["g4e6", "d5e6", "d4e6"])

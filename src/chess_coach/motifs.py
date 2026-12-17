@@ -284,8 +284,12 @@ def _fork(boards, moves, sans, i) -> Motif | None:
         return None
     if i + 1 < len(moves):
         if moves[i + 1].to_square == to:
-            return None  # the attacker is simply taken: a trade, not a fork
-        if not any(
+            # The attacker is taken. That is a trade, unless a dearer target had to do it.
+            taker = moves[i + 1].from_square
+            retaken = i + 2 < len(moves) and moves[i + 2].to_square == to
+            if taker not in targets or value(after, taker) <= worth or not retaken:
+                return None
+        elif not any(
             _captures_later(moves, i, s, by=to)
             or (value(after, s) > worth and _is_lost(moves, i, s))
             for s in targets
