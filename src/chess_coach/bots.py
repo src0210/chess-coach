@@ -1,10 +1,13 @@
 """The computer opponents.
 
-Stockfish finds and scores the moves, and each bot then picks one in its own way:
+Stockfish scores the moves, and human.py says how likely a person of some rating would
+be to play each one. Each bot then picks in its own way:
 
-- `noise` makes it misjudge. Each move's score gets a random error, in points of win
-  chances, so a weak bot often plays second-rate moves and sometimes blunders.
-- `style` adds a small bonus for the kind of move the bot likes.
+- `plays_at` is the rating handed to that model. It differs from the label, because the
+  settings below also change how strong a bot is.
+- `care` steers it away from moves that lose a lot. The model on its own plays too
+  loosely above about 1500, where there are fewer games to learn from.
+- `style` makes the kind of move the bot likes more likely.
 - `openings` are lines it knows by heart.
 
 Ratings come from scripts/calibrate_bots.py, which measures how the bots really play.
@@ -16,10 +19,13 @@ from dataclasses import dataclass, field
 
 import chess
 
-from chess_coach import motifs
+from chess_coach import human, motifs
 from chess_coach.engine import Evaluation
 
-CANDIDATES = 40  # moves scored before choosing: in practice, nearly all of them
+# People have steadier days than a dice roll per move would give. So likely moves are
+# made likelier, and moves far less likely than the favourite are never played.
+FOCUS = 1.25
+RULED_OUT = 0.07
 
 
 @dataclass(frozen=True)
@@ -30,8 +36,8 @@ class Bot:
     tagline: str
     bio: str
     style_name: str
-    noise: float
-    nodes: int
+    plays_at: int
+    care: float  # log-odds lost per 10 points of win chances
     style: Callable[[chess.Board, chess.Move], float]
     openings: tuple[str, ...] = ()
     lines: dict[str, str] = field(default_factory=dict)  # what it says, by occasion
@@ -48,7 +54,7 @@ class Bot:
         }
 
 
-# Styles: a bonus in points of win chances for moves the bot is fond of.
+# Styles: how much likelier the bot is to play a move it is fond of (a log-odds bonus).
 
 
 def _plain(board: chess.Board, move: chess.Move) -> float:
@@ -57,46 +63,46 @@ def _plain(board: chess.Board, move: chess.Move) -> float:
 
 def _wanderer(board, move) -> float:
     """Loves the queen, and brings her out far too early."""
-    return 5.0 if board.piece_type_at(move.from_square) == chess.QUEEN else 0.0
+    return 0.9 if board.piece_type_at(move.from_square) == chess.QUEEN else 0.0
 
 
 def _collector(board, move) -> float:
     """Takes whatever can be taken."""
-    return 4.0 + motifs.captured_value(board, move) if board.is_capture(move) else 0.0
+    return 0.5 + motifs.captured_value(board, move) / 10 if board.is_capture(move) else 0.0
 
 
 def _pawn_lover(board, move) -> float:
-    return 4.0 if board.piece_type_at(move.from_square) == chess.PAWN else 0.0
+    return 0.6 if board.piece_type_at(move.from_square) == chess.PAWN else 0.0
 
 
 def _jumper(board, move) -> float:
-    return 4.0 if board.piece_type_at(move.from_square) == chess.KNIGHT else 0.0
+    return 0.6 if board.piece_type_at(move.from_square) == chess.KNIGHT else 0.0
 
 
 def _trader(board, move) -> float:
     """Swaps pieces and heads for the endgame."""
     taken = motifs.captured_value(board, move)
-    return 4.0 if taken >= 3 and taken >= motifs.value(board, move.from_square) else 0.0
+    return 0.8 if taken >= 3 and taken >= motifs.value(board, move.from_square) else 0.0
 
 
 def _attacker(board, move) -> float:
     """Checks, and pieces and pawns heading for the enemy king."""
     king = board.king(not board.turn)
-    bonus = 4.0 if board.gives_check(move) else 0.0
+    bonus = 0.6 if board.gives_check(move) else 0.0
     nearer = chess.square_distance(move.from_square, king) - chess.square_distance(
         move.to_square, king
     )
-    return bonus + max(0, nearer) * 1.0
+    return bonus + max(0, nearer) * 0.2
 
 
 def _fortress(board, move) -> float:
     """Castles, and keeps the king's pawns at home."""
     if board.is_castling(move):
-        return 8.0
+        return 1.0
     king = board.king(board.turn)
     pawn = board.piece_type_at(move.from_square) == chess.PAWN
     if pawn and chess.square_distance(move.from_square, king) <= 1:
-        return -4.0
+        return -0.7
     return 0.0
 
 
@@ -108,8 +114,8 @@ BOTS = (
         tagline="Just learned how the knight moves",
         bio="Pip is new to chess and excited about all of it. Expect surprises, mostly for Pip.",
         style_name="Anything goes",
-        noise=13.0,
-        nodes=4_000,
+        plays_at=250,
+        care=0.0,
         style=_plain,
         lines={
             "hello": "Hi! Is it my turn? I love this game.",
@@ -128,8 +134,8 @@ BOTS = (
         bio="Dottie learned from her grandson and has one plan: get the queen out and see "
         "what happens. Watch for early threats, then chase her.",
         style_name="Early queen",
-        noise=11.4,
-        nodes=6_000,
+        plays_at=600,
+        care=0.0,
         style=_wanderer,
         openings=("e4 e5 Qh5", "e4 c5 Qf3", "e4 e6 Qf3"),
         lines={
@@ -149,8 +155,8 @@ BOTS = (
         bio="Jasper can't leave a free pawn alone. Offer him something and see if he can "
         "afford it.",
         style_name="Grabs material",
-        noise=10.0,
-        nodes=10_000,
+        plays_at=800,
+        care=0.2,
         style=_collector,
         lines={
             "hello": "Nice pieces. Shame if somebody took them.",
@@ -169,8 +175,8 @@ BOTS = (
         bio="Gus is a gardener and treats pawns the way he treats seedlings: plant plenty, "
         "push slowly. Break his wall before it reaches you.",
         style_name="Pawn storms",
-        noise=8.9,
-        nodes=15_000,
+        plays_at=1000,
+        care=0.2,
         style=_pawn_lover,
         openings=("d4 d5 c4", "e4 e6 d4 d5", "d4 f5"),
         lines={
@@ -190,8 +196,8 @@ BOTS = (
         bio="Rosa plays chess like a street race. She opens with gambits and throws "
         "everything forward. Stay calm, take the material and trade pieces.",
         style_name="All-out attack",
-        noise=7.8,
-        nodes=25_000,
+        plays_at=1200,
+        care=0.4,
         style=_attacker,
         openings=("e4 e5 f4 exf4 Nf3", "e4 c5 d4 cxd4 c3", "d4 e5 dxe5 Nc6", "e4 e5 Nf3 f5"),
         lines={
@@ -211,8 +217,8 @@ BOTS = (
         bio="Kit thinks in L-shapes. The knights will turn up where you least want them, so "
         "check every square they can reach.",
         style_name="Tricky knights",
-        noise=6.9,
-        nodes=40_000,
+        plays_at=1400,
+        care=0.35,
         style=_jumper,
         openings=("Nf3 d5 g3", "Nc3 d5 e4", "e4 Nf6", "d4 Nf6 c4 Nc6"),
         lines={
@@ -232,8 +238,8 @@ BOTS = (
         bio="Otto designs bridges, and his positions are built the same way. He castles early, "
         "gives nothing away and waits for you to overreach.",
         style_name="Solid defence",
-        noise=5.9,
-        nodes=70_000,
+        plays_at=1650,
+        care=0.6,
         style=_fortress,
         openings=("d4 d5 Nf3 Nf6 e3", "e4 c6 d4 d5", "d4 d5 c4 c6", "c4 e6"),
         lines={
@@ -253,8 +259,8 @@ BOTS = (
         bio="Mirela has coached for thirty years. She will trade queens, take a tiny edge and "
         "squeeze it. Keep pieces on if you want a fight.",
         style_name="Endgame grinder",
-        noise=5.1,
-        nodes=120_000,
+        plays_at=1900,
+        care=1.2,
         style=_trader,
         openings=("e4 e5 Nf3 Nc6 Bb5", "d4 Nf6 c4 e6 Nf3", "e4 e6 d4 d5 Nc3 Bb4", "d4 d5 c4 e6"),
         lines={
@@ -274,8 +280,8 @@ BOTS = (
         bio="Vesper makes very few mistakes and says very little. Beat her and people will "
         "talk about it.",
         style_name="No weaknesses",
-        noise=3.9,
-        nodes=250_000,
+        plays_at=2300,
+        care=10.0,
         style=_plain,
         openings=("e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6", "d4 Nf6 c4 g6 Nc3 Bg7", "c4 e5 Nc3"),
         lines={
@@ -309,7 +315,7 @@ def choose_move(board: chess.Board, bot: Bot, engine, rng: random.Random) -> che
     """The bot's move. `engine` is an EnginePool or anything with its `analyse`."""
     if move := book_move(board, bot, rng):
         return move
-    evaluation = engine.analyse(board, CANDIDATES, nodes=bot.nodes)
+    evaluation = engine.analyse(board, human.LINES, nodes=human.NODES)
     if not evaluation.lines:
         # A drawn position that still has legal moves.
         return rng.choice(list(board.legal_moves))
@@ -317,24 +323,20 @@ def choose_move(board: chess.Board, bot: Bot, engine, rng: random.Random) -> che
 
 
 def pick(board: chess.Board, bot: Bot, evaluation: Evaluation, rng: random.Random) -> chess.Move:
+    moves = [line.moves[0] for line in evaluation.lines]
+    if len(moves) == 1:
+        return moves[0]
+    appeal = human.scores(board, evaluation, bot.plays_at)
     white = board.turn == chess.WHITE
-    sign = 1 if white else -1
-
-    def appeal(line) -> float:
-        move = line.moves[0]
-        score = line.win_for(white)
-        # Win chances flatten out in won positions, so keep some pull towards
-        # winning more material and towards the quickest mate.
-        if line.mate is None:
-            score += sign * line.cp / 200
-        elif sign * line.mate > 0:
-            score += 30 - min(sign * line.mate, 20)
-        noise = bot.noise
-        if motifs.is_recapture(board, move):
-            score += noise / 2  # even beginners usually see that they can take back
-        return score + bot.style(board, move) + rng.gauss(0, noise)
-
-    return max(evaluation.lines, key=appeal).moves[0]
+    best = evaluation.lines[0].win_for(white)
+    odds = human.probabilities(
+        [
+            FOCUS * a + bot.style(board, m) - bot.care * (best - line.win_for(white)) / 10
+            for a, m, line in zip(appeal, moves, evaluation.lines)
+        ]
+    )
+    likely = [p if p >= RULED_OUT * max(odds) else 0.0 for p in odds]
+    return rng.choices(moves, likely)[0]
 
 
 def remark(board: chess.Board, move: chess.Move, bot: Bot, rng: random.Random) -> str | None:

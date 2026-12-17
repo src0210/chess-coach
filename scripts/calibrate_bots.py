@@ -3,7 +3,8 @@
 Two independent measurements:
 
 1. Human scale. The bots play each other, the games are analysed, and the Elo model
-   (fitted on people's Lichess games) says which rating plays with the same quality.
+   (fitted on people's games) says which rating plays with the same quality, and whether
+   the bot swings from game to game more than a person does.
 2. Results. Neighbouring bots and Stockfish's own limited levels play matches, which
    gives the gaps between bots. Stockfish's scale is for engines, not people.
 
@@ -72,10 +73,13 @@ def main():
     parser.add_argument("--games", type=int, default=40, help="per pairing")
     parser.add_argument("--nodes", type=int, default=60_000, help="per analysed position")
     parser.add_argument("--stockfish", action="store_true", help="also play its levels")
-    parser.add_argument("--noise", help="try other noise values, e.g. pip=25,gus=10")
+    parser.add_argument("--plays-at", help="try other values, e.g. pip=400,gus=950")
+    parser.add_argument("--only", help="just these bots, e.g. pip,gus")
     args = parser.parse_args()
-    changes = dict(p.split("=") for p in args.noise.split(",")) if args.noise else {}
-    roster = [replace(b, noise=float(changes.get(b.id, b.noise))) for b in bots.BOTS]
+    changes = dict(p.split("=") for p in args.plays_at.split(",")) if args.plays_at else {}
+    roster = [replace(b, plays_at=int(changes.get(b.id, b.plays_at))) for b in bots.BOTS]
+    if args.only:
+        roster = [b for b in roster if b.id in args.only.split(",")]
 
     points = defaultdict(float)
     played = defaultdict(int)
@@ -97,12 +101,16 @@ def main():
                 quality[a.id].append(both[seed % 2])
                 quality[b.id].append(both[1 - seed % 2])
 
-        print(f"{'bot':<9}{'noise':>6}{'set':>6}{'plays like':>12}{'+-':>5}   score against next")
+        person = math.sqrt(elo._model()["game_var"])
+        print(
+            f"{'bot':<9}{'at':>6}{'label':>6}{'plays like':>12}{'+-':>5}{'swing':>7}"
+            "   score against next (swing: 1.0 varies from game to game like a person)"
+        )
         for i, bot in enumerate(roster):
             scores = quality[bot.id]
             error = stdev(scores) / math.sqrt(len(scores)) / elo._model()["slope"]
-            line = f"{bot.id:<9}{bot.noise:>6}{bot.rating:>6}"
-            line += f"{human_rating(scores):>12.0f}{error:>5.0f}"
+            line = f"{bot.id:<9}{bot.plays_at:>6}{bot.rating:>6}"
+            line += f"{human_rating(scores):>12.0f}{error:>5.0f}{stdev(scores) / person:>7.2f}"
             if i + 1 < len(roster):
                 key = bot.id, roster[i + 1].id
                 share = min(0.99, max(0.01, points[key] / played[key]))
