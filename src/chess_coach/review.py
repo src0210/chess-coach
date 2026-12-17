@@ -11,11 +11,11 @@ from statistics import fmean
 import chess
 import chess.pgn
 
-from chess_coach import elo, motifs, openings, positional, scoring, story
+from chess_coach import commentary, elo, motifs, openings, positional, scale, scoring, story
 from chess_coach.commentary import Narrator
 from chess_coach.engine import EnginePool, Evaluation, Line
 
-REVIEW_VERSION = 2
+REVIEW_VERSION = 3
 TRICKY_MARGIN = 5.0  # a best move this far ahead of the next one is easy to get wrong
 
 # Best to worst, as shown in summaries.
@@ -40,6 +40,21 @@ THEMES = {
     **positional.THEMES,
     "ignored_threat": ("Ignored threats", "Ask what your opponent's last move threatens."),
 }
+
+
+# Which skills to learn first, roughly by the rating at which people start to need them.
+LEVELS = {
+    "beginner": (
+        "hanging_piece", "mate_in_one", "ignored_threat", "development", "king_safety", "fork",
+        "back_rank",
+    ),
+    "intermediate": (
+        "pin", "skewer", "discovered_attack", "trapped_piece", "mating_net", "removed_defender",
+        "promotion", "activity",
+    ),
+    "advanced": ("overloaded", "calculation", "pawn_structure", "passed_pawns"),
+}  # fmt: skip
+LEVEL_OF = {key: level for level, keys in LEVELS.items() for key in keys}
 
 
 class InvalidGame(ValueError):
@@ -142,21 +157,26 @@ def build_review(
         estimate = score = None
         if len(own) >= elo.MIN_MOVES:
             score = elo.game_score(elo.features(white_cp, white, speed, white_first))
-            estimate = elo.combine([score]).to_dict()
+            level = _known_rating(game.headers, color, speed)
+            estimate = elo.combine([score], level=level).to_dict()
         accuracy = scoring.game_accuracy(white_win, white, white_first)
         counts = Counter(r["class"] for r in own)
         players[color] = {
             "name": game.headers.get(color.capitalize(), "?"),
             "accuracy": None if accuracy is None else round(accuracy, 1),
             "move_rating": round(fmean(rated), 1) if rated else None,
+            "game_rating": scoring.game_rating([(r["class"], r["loss"]) for r in own]),
             "elo": estimate,
             "elo_score": score,
             "counts": {c: counts[c] for c in CLASSES},
             "phases": _phases(own),
         }
 
+    greeting, farewell = _coach_words(game, records, boards, players, opening, user_color)
     return {
         "version": REVIEW_VERSION,
+        "greeting": greeting,
+        "farewell": farewell,
         "user_color": user_color,
         "result": game.headers.get("Result", "*"),
         "speed": speed,
@@ -166,6 +186,42 @@ def build_review(
         "positions": [position_to_dict(b, e) for b, e in zip(boards, evaluations, strict=True)],
         "moves": records,
     }
+
+
+def _known_rating(headers, color: str, speed: str) -> float | None:
+    """The rating in the PGN, on our scale. Expected strength is the fairest start."""
+    text = headers.get(f"{color.capitalize()}Elo", "")
+    if not text.isdigit() or int(text) < scale.LOWEST:
+        return None
+    if "lichess" in headers.get("Site", "").lower():
+        return scale.from_lichess(int(text), speed)
+    return float(text)
+
+
+def _coach_words(game, records, boards, players, opening, user_color) -> tuple[str, str]:
+    names = Narrator(user_color).names(user_color or "white")
+    name = opening["name"] if opening else None
+    finish = story.ending(boards[-1])
+    count = (len(records) + 1) // 2
+    if user_color is None:
+        return commentary.greeting(names, None, count, name), finish or "That's the game."
+    opponent = players["black" if user_color == "white" else "white"]["name"]
+    result = game.headers.get("Result", "*")
+    score = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}.get(result)
+    if score is not None and user_color == "black":
+        score = 1 - score
+    cost = Counter()
+    for r in records:
+        if r["color"] == user_color and r["class"] in ERRORS:
+            keys = {m["key"] for m in r["missed"] + r["allowed"]} | {r["positional"]} - {None}
+            for key in keys:
+                cost[key] += r["loss"] / len(keys)
+    worst = THEMES[cost.most_common(1)[0][0]][0] if cost else None
+    side = players[user_color]
+    return (
+        commentary.greeting(names, opponent, count, name),
+        commentary.farewell(side, score, opponent, worst, finish),
+    )
 
 
 def _opening(boards) -> tuple[dict | None, int, dict[int, str]]:
@@ -288,6 +344,7 @@ def _review_move(i, move, boards, evaluations, earlier, in_book, narrator, openi
         "win_after": round(win_after, 1),
         "phase": phase,
         "best": board.san(best.moves[0]) if best else None,
+        "best_uci": best.moves[0].uci() if best else None,
         "missed": [m.to_dict() for m in missed],
         "allowed": [m.to_dict() for m in allowed],
         "found": [m.to_dict() for m in found],

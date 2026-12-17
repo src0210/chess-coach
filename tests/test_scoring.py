@@ -50,3 +50,27 @@ def test_game_accuracy():
     assert scoring.game_accuracy(one_slip, white=False) == 100
     assert scoring.game_accuracy([50.0] * 21 + [20.0] * 20, white=True) < 95
     assert scoring.game_accuracy([50.0], white=True) is None
+
+
+def rate(**counts):
+    losses = {"inaccuracy": 7, "mistake": 12, "blunder": 30, "good": 3, "excellent": 1}
+    return scoring.game_rating([(k, losses.get(k, 0)) for k, n in counts.items() for _ in range(n)])
+
+
+def test_game_rating_spreads_games_out():
+    assert 8.5 <= rate(excellent=30) < rate(best=30) <= 10
+    assert 2 <= rate(best=10, excellent=9, good=4, inaccuracy=3, mistake=1, blunder=3) <= 3.5
+    assert (
+        rate(best=12, excellent=12, good=5, blunder=1) < rate(best=12, excellent=12, good=6) - 1.5
+    )
+
+
+def test_special_moves_lift_a_game():
+    plain = rate(best=14, excellent=10, good=4, blunder=2)
+    assert rate(best=14, excellent=8, good=4, blunder=2, brilliant=2) > plain + 1
+
+
+def test_length_alone_does_not_decide_a_game_rating():
+    assert rate(excellent=15) == rate(excellent=80)
+    assert 1 <= rate(blunder=40) <= 2
+    assert scoring.game_rating([("book", 0), ("forced", 0)]) is None

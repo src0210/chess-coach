@@ -13,99 +13,152 @@ from chess_coach import motifs, positional
 
 CENTRE = (chess.D4, chess.E4, chess.D5, chess.E5)
 
+# Each kind has two sets: talking to the player about their own move, and about anyone
+# else's. {best} is the move the coach would have chosen.
 VERDICTS = {
-    "best": [
-        "The engine's first choice.",
-        "Exactly what the position asked for.",
-        "Nothing better here.",
-        "Spot on.",
-        "The strongest move on the board.",
-        "Well judged.",
-        "Right at the top of the list.",
-        "Hard to improve on.",
-    ],
-    "excellent": [
-        "Nearly as good as {best}.",
-        "Almost nothing between this and {best}.",
-        "A strong alternative to {best}.",
-        "{best} was the engine's pick, but this does the job too.",
-        "Just a whisker behind {best}.",
-    ],
-    "good": [
-        "Fine, though {best} was a little better.",
-        "Playable. {best} had slightly more to it.",
-        "A reasonable move, with {best} a touch stronger.",
-        "Nothing wrong with this, but {best} asked more of the opponent.",
-        "Solid enough. {best} was the sharper choice.",
-    ],
-    "tricky": [
-        "Easy to miss, and the alternatives were worse.",
-        "A precise choice: other moves would have given something away.",
-        "The careful move in a position with several wrong turns.",
-    ],
-    "great": [
-        "The only move that keeps the position together.",
-        "Everything else was clearly worse. Well found.",
-        "A move you have to see, because nothing else works.",
-        "One good move here, and this is it.",
-    ],
-    "brilliant": [
-        "A sound sacrifice, and the position holds up.",
-        "Gives up material for something better. Superb.",
-        "A real sacrifice, and it works.",
-    ],
-    "book": [
-        "A known move here.",
-        "Still following established theory.",
-        "Well-trodden ground so far.",
-        "Plenty of games have gone this way.",
-        "All familiar opening play.",
-        "Nothing out of the ordinary yet.",
-        "Straight from the opening books.",
-    ],
-    "forced": [
-        "The only legal move.",
-        "No choice here.",
-        "Forced: there was nothing else to play.",
-    ],
+    "best": (
+        [
+            "That's the move I was hoping for.",
+            "Just what I'd have played.",
+            "Spot on.",
+            "Lovely, you found the strongest move.",
+            "I can't improve on that one.",
+            "Yes! Nothing better here.",
+            "Well judged.",
+            "That's top of my list too.",
+        ],
+        [
+            "I can't fault it.",
+            "That's the strongest move here.",
+            "It's what I'd have played.",
+            "A good reply, nothing better.",
+            "Right at the top of my list.",
+        ],
+    ),
+    "excellent": (
+        [
+            "I had {best} in mind, but yours is nearly as good.",
+            "Very close to {best}. I'm happy with that.",
+            "Strong move. {best} was only a whisker better.",
+            "{best} was my pick, but this does the job too.",
+            "Nice. You could also look at {best} here.",
+        ],
+        [
+            "Nearly as good as {best}.",
+            "Hardly anything between this and {best}.",
+            "A strong move, with {best} just ahead of it.",
+            "I'd have picked {best}, but this works too.",
+        ],
+    ),
+    "good": (
+        [
+            "That's fine, though I'd lean towards {best}.",
+            "Perfectly playable. I like {best} slightly more.",
+            "Nothing wrong with this. {best} asks a bit more of your opponent.",
+            "Solid. For next time, have a look at {best}.",
+            "A sensible move. {best} had a little extra in it.",
+        ],
+        [
+            "Playable, though {best} was a little better.",
+            "A reasonable move. I'd have gone for {best}.",
+            "Solid enough. {best} was the sharper choice.",
+        ],
+    ),
+    "tricky": (
+        [
+            "That was easy to get wrong, and you didn't.",
+            "Careful play. The other moves would have given something away.",
+            "Good eye. There were several wrong turns here.",
+        ],
+        [
+            "Easy to miss, and the alternatives were worse.",
+            "A precise choice with several wrong turns around it.",
+        ],
+    ),
+    "great": (
+        [
+            "Great find! Nothing else really works here.",
+            "I'm impressed. Every other move was clearly worse.",
+            "This was the one good move, and you saw it.",
+            "Well spotted. That's a hard one to see.",
+        ],
+        [
+            "Credit where it's due: nothing else works here.",
+            "The one good move in the position, and they found it.",
+            "A strong find. Everything else was clearly worse.",
+        ],
+    ),
+    "brilliant": (
+        [
+            "Wow. You gave up material, and it works!",
+            "Brilliant! That sacrifice is completely sound.",
+            "That's the sort of move I'd put on the wall.",
+        ],
+        [
+            "I have to admire that: a real sacrifice, and it works.",
+            "A sound sacrifice. Hats off.",
+        ],
+    ),
+    "book": (
+        [
+            "We're still in known opening moves.",
+            "Plenty of games have gone this way.",
+            "All good, this is familiar ground.",
+            "You're following the books so far.",
+        ],
+        [
+            "Still a known opening move.",
+            "A common choice here.",
+            "We're on familiar ground.",
+            "Straight from the opening books.",
+        ],
+    ),
+    "forced": (
+        [
+            "No choice there, it was your only legal move.",
+            "You had to play that.",
+            "Nothing to decide: just one legal move.",
+        ],
+        ["The only legal move.", "No choice here.", "That one was forced."],
+    ),
 }
 LEADS = {
     "allowed": [
-        "This allows a strong reply: {x}.",
-        "The trouble is the answer: {x}.",
-        "It runs into a problem, because {x}.",
-        "The opponent now has a shot: {x}.",
+        "Watch out for the reply: {x}.",
+        "The trouble is what follows: {x}.",
+        "Here's the problem: {x}.",
+        "I'd worry about what comes next: {x}.",
     ],
     "missed": [
         "{who} had something better: {x}.",
         "There was a chance here: {x}.",
-        "A tactic went by: {x}.",
-        "Look again at the position before this move: {x}.",
+        "A tactic slipped by: {x}.",
+        "Take another look at the position before this move: {x}.",
     ],
     "better": [
-        "{best} was better.",
+        "I'd have played {best}.",
         "{best} was the move.",
-        "The engine wanted {best}.",
-        "{best} would have held on to more.",
+        "I wanted to see {best}.",
+        "{best} holds on to more.",
     ],
     "positional": [
         "Compared with {best}, this {effect}.",
-        "No tactic here, but this {effect}. {best} avoids that.",
-        "The quiet cost: this {effect}. {best} was better.",
+        "No tactic to worry about, but this {effect}. I prefer {best}.",
+        "It's a quiet slip: this {effect}. {best} avoids that.",
     ],
     "miss": [
         "{other} had just slipped, and this lets the chance go.",
-        "The last move was a mistake, but this doesn't punish it.",
-        "A chance had just opened up, and this closes it again.",
+        "The move before was a mistake, but this doesn't punish it.",
+        "A door had just opened, and this closes it again.",
     ],
     "drop": [
         "{whose} winning chances went from {a}% to {b}%.",
-        "That took {whose_} winning chances from {a}% to {b}%.",
-        "The cost: {a}% winning chances down to {b}%.",
+        "That took {whose_} winning chances from {a}% down to {b}%.",
+        "It cost {whose_} side: {a}% winning chances became {b}%.",
     ],
     "threat": [
-        "That threat was already on the board.",
-        "The warning signs were there a move earlier.",
+        "That threat was already there a move earlier.",
+        "The warning signs were on the board before this.",
     ],
 }
 
@@ -137,21 +190,28 @@ class Narrator:
     ) -> str:
         """`opening` is set when this move reaches a newly named opening."""
         kind, best = record["class"], record["best"]
+        mine = record["color"] == self.user_color
         if record["san"].endswith("#"):
-            return self.pick("mate", ["Checkmate.", "And that is checkmate.", "Mate. Game over."])
+            if mine:
+                return self.pick(
+                    "mate", ["Checkmate! Well played.", "And that's checkmate. Lovely."]
+                )
+            return self.pick("mate", ["Checkmate.", "And that's checkmate."])
+        options = VERDICTS[kind][0 if mine else 1] if kind in VERDICTS else []
+        key = f"{kind} {mine}"
         if kind == "forced":
-            return self.pick(kind, VERDICTS[kind])
+            return self.pick(key, options)
         idea = self.idea(board, move)
         if kind == "book":
             if opening:
                 named = self.pick(
                     "opening",
-                    ["This is the {}.", "That makes it the {}.", "We have reached the {}."],
+                    ["This is called the {}.", "That makes it the {}.", "We've reached the {}."],
                 )
                 return f"{idea} {named.format(opening)}".strip()
-            return idea or self.pick(kind, VERDICTS[kind])
+            return idea or self.pick(key, options)
         if kind in VERDICTS:
-            verdict = self.pick(kind, VERDICTS[kind]).format(best=best) if best else ""
+            verdict = self.pick(key, options).format(best=best) if best else ""
             if record["found"]:
                 return f"{verdict} {record['found'][0]['text']}."
             # The special moves speak for themselves.
@@ -314,3 +374,43 @@ def standing(win: float, names: dict[str, str]) -> str:
     if edge >= 75:
         return f"{side} {are} clearly better."
     return f"{side} {are} a little better."
+
+
+def greeting(names: dict[str, str], opponent: str | None, moves: int, opening: str | None) -> str:
+    """What the coach says before the first move. `opponent` is None without a player."""
+    length = "a short one" if moves <= 20 else "a long one" if moves >= 55 else f"{moves} moves"
+    hello = (
+        f"Let's look at your game against {opponent}." if opponent else "Let's look at this game."
+    )
+    began = f" It was {length}, and it began as the {opening}." if opening else f" It was {length}."
+    return f"{hello}{began} I'll stop at the moments that mattered."
+
+
+def farewell(
+    side: dict, score: float | None, opponent: str | None, worst: str | None, finish: str | None
+) -> str:
+    """The coach's closing words. `worst` is the name of the skill that cost the most."""
+    parts = [finish] if finish and score not in (0, 1) else []
+    rating, counts = side["game_rating"], side["counts"]
+    if score == 1:
+        parts.append(f"You beat {opponent}, well done!")
+    elif score == 0:
+        parts.append(f"{opponent} took this one, but there's plenty to learn from it.")
+    elif score == 0.5:
+        parts.append(f"A draw with {opponent}.")
+    if rating is not None:
+        if rating >= 8:
+            parts.append(f"I'm giving you {rating}/10. That was excellent chess.")
+        elif rating >= 6:
+            parts.append(f"I'm giving you {rating}/10, a good solid game.")
+        elif rating >= 4:
+            parts.append(f"I'm giving you {rating}/10. Some good moments, and a few to tidy up.")
+        else:
+            parts.append(f"I'm giving you {rating}/10. A rough one, but those teach us the most.")
+    star = next((c for c in ("brilliant", "great", "tricky") if counts[c]), None)
+    if star:
+        count = counts[star]
+        parts.append(f"My highlight: {count} {star} move{'s' if count > 1 else ''}.")
+    if worst:
+        parts.append(f"For next time, let's work on {worst[0].lower() + worst[1:]}.")
+    return " ".join(parts)

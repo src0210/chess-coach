@@ -58,6 +58,13 @@ export const rating = (value) =>
 export const avatar = (bot) =>
   h("img", { class: "avatar", src: `bots/${bot.id}.svg`, alt: "", width: 96, height: 96 });
 
+// The coach: a face beside whatever they have to say.
+export const COACH = "Ivy";
+export const coachSays = (...content) => [
+  h("img", { class: "coach-face", src: "coach.svg", alt: `${COACH}, your coach`, width: 64, height: 64 }),
+  h("div", { class: "bubble" }, content),
+];
+
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -70,6 +77,9 @@ export const setMe = (name) => store("player", name);
 export const SPEEDS = { slow: ["Slow", 2000], normal: ["Normal", 1300], fast: ["Fast", 750] };
 export const speed = () => recall("speed", "normal");
 export const setSpeed = (value) => store("speed", value);
+export const PACES = { natural: ["Takes time to think", 1], quick: ["Replies at once", 0] };
+export const pace = () => recall("pace", "natural");
+export const setPace = (value) => store("pace", value);
 export const showBest = () => recall("best", "on") === "on";
 export const setShowBest = (value) => store("best", value ? "on" : "off");
 // A game between two people sharing this screen, until it is finished and saved.

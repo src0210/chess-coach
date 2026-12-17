@@ -6,6 +6,9 @@ import pytest
 
 from chess_coach.engine import EnginePool, Evaluation, Line
 from chess_coach.review import (
+    LEVEL_OF,
+    LEVELS,
+    THEMES,
     InvalidGame,
     classify,
     game_from_moves,
@@ -46,6 +49,39 @@ def test_review_is_complete_and_json_ready():
     moments = {m["ply"]: m["title"] for m in review["key_moments"]}
     assert moments[0] == "The start"
     assert {6, 7} <= set(moments)  # the blunder and the finish
+
+
+def test_the_coach_opens_and_closes_the_review():
+    game = game_from_moves(
+        [m.uci() for m in game_from_pgn(SCHOLARS_MATE).mainline_moves()],
+        None,
+        {"White": "Gus", "Black": "Ann", "Result": "1-0"},
+    )
+    review = review_game(game, FakeEngine(), "black")
+    assert "Gus" in review["greeting"]
+    assert review["farewell"].startswith("Gus took this one")
+    assert f"{review['players']['black']['game_rating']}/10" in review["farewell"]
+
+
+def test_errors_carry_the_better_move():
+    review = review_game(game_from_pgn(SCHOLARS_MATE), FakeEngine(), "black")
+    assert review["moves"][5]["best_uci"] != review["moves"][5]["uci"]
+
+
+def test_a_known_rating_moves_the_estimate():
+    def estimate(**headers):
+        moves = ["g1f3", "g8f6", "f3g1", "f6g8"] * 6
+        review = review_game(game_from_moves(moves, None, headers), FakeEngine())
+        return review["players"]["white"]["elo"]["rating"]
+
+    assert estimate(WhiteElo="600") < estimate(WhiteElo="1800")
+    lichess = estimate(WhiteElo="1800", Site="https://lichess.org/abcd")
+    assert lichess < estimate(WhiteElo="1800")
+
+
+def test_every_skill_has_one_level():
+    assert set(LEVEL_OF) == set(THEMES)
+    assert sum(map(len, LEVELS.values())) == len(THEMES)
 
 
 def test_short_games_get_no_elo():

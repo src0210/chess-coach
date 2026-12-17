@@ -109,7 +109,7 @@ function gameRow(game, refresh) {
     game.result === "1/2-1/2" ? "Drew with" : !won ? "Unfinished, against" : won === game.color ? "Beat" : "Lost to";
   let status;
   if (game.status === "done")
-    status = h("span", { class: "score" }, h("b", null, game.move_rating ?? "–"), "/10");
+    status = h("span", { class: "score" }, h("b", null, game.game_rating ?? "–"), "/10");
   else if (game.status === "failed") status = h("span", { class: "error" }, game.error);
   else status = h("progress", { value: game.progress, max: 1, "aria-label": "Review progress" });
   return h(

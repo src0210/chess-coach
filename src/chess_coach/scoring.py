@@ -70,6 +70,49 @@ def move_rating(label: str, loss: float) -> float | None:
     return round(high + share * (low - high), 1)
 
 
+# Rating a whole game. Good moves set a level, and each error then takes away a share
+# of it. Errors are weighed against the length of the game, but not in full proportion:
+# with this power, long and short games get the same spread of ratings. The numbers
+# were tuned on 50,000 Lichess player-games.
+QUALITY = {
+    "good": 7.6,
+    "excellent": 8.8,
+    "best": 9.4,
+    "tricky": 9.7,
+    "great": 10.0,
+    "brilliant": 10.0,
+}
+BONUS = {"tricky": 0.25, "great": 0.6, "brilliant": 1.5}  # these also win back some of the cost
+TYPICAL_MOVES = 30
+LENGTH_POWER = 0.7
+FORGIVENESS = 6.5
+
+
+def error_cost(label: str, loss: float) -> float:
+    if label == "inaccuracy":
+        return 0.3 + 0.04 * (loss - INACCURACY_LOSS)
+    if label == "mistake" or (label == "miss" and loss < BLUNDER_LOSS):
+        return 0.9 + 0.08 * (loss - MISTAKE_LOSS)
+    if label in ("miss", "blunder"):
+        return min(2.8, 1.9 + 0.03 * (loss - BLUNDER_LOSS))
+    return 0.0
+
+
+def game_rating(moves: list[tuple[str, float]]) -> float | None:
+    """Rates one side's game from 1 to 10, from (label, loss) for each of its moves."""
+    moves = [(label, loss) for label, loss in moves if label not in ("book", "forced")]
+    if not moves:
+        return None
+    sound = [QUALITY[label] for label, _ in moves if label in QUALITY]
+    level = fmean(sound) if sound else 7.0
+    size = (max(10, len(moves)) / TYPICAL_MOVES) ** LENGTH_POWER
+    cost = sum(error_cost(label, loss) for label, loss in moves) / size
+    bonus = sum(BONUS.get(label, 0) for label, _ in moves) / size
+    kept = math.exp(-max(0.0, cost - bonus) / FORGIVENESS)
+    extra = min(0.8, max(0.0, bonus - cost) / 2)
+    return round(min(10.0, 1 + (level - 1) * kept + extra), 1)
+
+
 def losses(white_win: list[float], white: bool, white_first: bool = True) -> list[float]:
     """Win% lost on each of one side's moves.
 

@@ -1,10 +1,9 @@
 import { Board, playUci } from "./board.js";
 import {
-  api, badge, CLASSES, h, plural, rating, setShowBest, showBest, speed, SPEEDS, svg, wait,
+  api, badge, CLASSES, coachSays, h, plural, rating, setShowBest, showBest, speed, SPEEDS, svg, wait,
 } from "./dom.js";
 
 const ERRORS = ["inaccuracy", "mistake", "miss", "blunder"];
-const PAGE_PLIES = "Step through every move, or follow the key moments.";
 
 export async function reviewView(id, startPly, mode) {
   const game = await api(`games/${id}`);
@@ -14,7 +13,7 @@ export async function reviewView(id, startPly, mode) {
 
 function waiting(game) {
   const bar = h("progress", { value: game.progress, max: 1, "aria-label": "Review progress" });
-  const text = h("p", { class: "quiet" }, "The coach is going through every position.");
+  const text = h("p", null, "I'm going through your game. Give me a moment.");
   let timer = null;
   let stopped = false;
   async function poll() {
@@ -36,8 +35,7 @@ function waiting(game) {
       "div",
       { class: "page waiting" },
       h("h1", null, `${game.white} against ${game.black}`),
-      bar,
-      text,
+      h("section", { class: "coach" }, coachSays(text, bar)),
     ),
     stop: () => {
       stopped = true;
@@ -214,6 +212,15 @@ function review(game, startPly, startWithRetry) {
     draw();
   }
 
+  // The move that should have been played. If it was the same piece, the arrow starts
+  // from where that piece is now.
+  function betterArrow(record) {
+    if (!showBest() || !record?.best_uci || !ERRORS.includes(record.class)) return null;
+    const [from, to] = [record.best_uci.slice(0, 2), record.best_uci.slice(2, 4)];
+    const start = from === record.uci.slice(0, 2) ? record.uci.slice(2, 4) : from;
+    return start === to ? null : start + to;
+  }
+
   // The position whose score and best moves are on show. Null while it is being worked out.
   function analysis() {
     if (retry) return positions[retry.ply - 1];
@@ -234,12 +241,15 @@ function review(game, startPly, startWithRetry) {
       const { fen, uci } = current();
       const result = branch.at(-1)?.result;
       const kind = branch.length ? result?.class : !preview && move?.class;
+      const better = branch.length ? betterArrow(result) : preview ? null : betterArrow(move);
       board.show({
         fen,
         last: uci,
         play: true,
         mark: kind && uci && { square: uci.slice(2, 4), kind },
-        arrow: showBest() && !preview ? here?.lines[0]?.moves[0] : null,
+        // After an error, what should have been played matters more than what's next.
+        arrow: showBest() && !better && !preview ? here?.lines[0]?.moves[0] : null,
+        better,
       });
     }
     const shown = preview && !branch.length ? preview.line : here;
@@ -271,12 +281,14 @@ function review(game, startPly, startWithRetry) {
       rating(r.rating),
     );
 
+  const say = (...content) => coach.replaceChildren(...coachSays(content.flat().filter(Boolean)));
+
   function drawCoach(move) {
     coach.classList.toggle("aside", branch.length > 0 || Boolean(preview) || Boolean(retry));
     if (retry) return drawRetry();
     if (branch.length) return drawBranch();
     if (preview) {
-      coach.replaceChildren(
+      say(
         h("p", { class: "moment" }, "Engine line"),
         h("h2", null, preview.line.san[preview.step]),
         h("p", null, "Step through with the arrows, or move a piece to try something else."),
@@ -289,29 +301,33 @@ function review(game, startPly, startWithRetry) {
     const moment =
       key && h("p", { class: "moment" }, key.title, h("span", null, `${index + 1} of ${keys.length}`));
     if (!move) {
-      coach.replaceChildren(
+      say(
         h("p", { class: "moment" }, "The start", h("span", null, plural(keys.length, "key moment"))),
         h("h2", null, data.opening ? data.opening.name : "The game begins"),
-        h("p", null, PAGE_PLIES),
-        h("p", { class: "quiet" }, "Move any piece on the board to try your own ideas."),
+        h("p", null, data.greeting),
+        h("p", { class: "quiet" }, "Want to try something? Move any piece, at any point."),
       );
       return;
     }
     const dots = move.color === "white" ? "." : "...";
     const mine = move.color === game.color;
-    const better = positions[ply - 1].lines[0];
-    coach.replaceChildren(
+    const line = positions[ply - 1].lines[0];
+    const better = betterArrow(move);
+    say(
       ...[
         moment,
         heading(move, `${move.number}${dots}${move.san}`),
         h("p", null, move.comment),
-        key && h("p", { class: "quiet" }, key.text),
+        better && h("p", { class: "quiet" }, h("span", { class: "swatch" }), `The green arrow shows ${move.best}.`),
+        ply === moves.length
+          ? h("p", null, data.farewell)
+          : key?.text && h("p", { class: "quiet" }, key.text),
         ERRORS.includes(move.class) &&
           h(
             "div",
             { class: "row" },
             h("button", { onclick: startRetry }, mine ? "Find a better move" : "Find their better move"),
-            better && h("button", { onclick: () => openLine(better, 0) }, `Show ${better.san[0]}`),
+            line && h("button", { onclick: () => openLine(line, 0) }, `Play out ${line.san[0]}`),
           ),
       ].filter(Boolean),
     );
@@ -319,10 +335,10 @@ function review(game, startPly, startWithRetry) {
 
   function drawBranch() {
     const { san, result, error } = branch.at(-1);
-    coach.replaceChildren(
+    say(
       h("p", { class: "moment" }, "Your own line", h("span", null, branch.map((b) => b.san).join(" "))),
       result ? heading(result, san) : h("h2", null, san),
-      h("p", null, result ? result.comment : error || "Looking at your move."),
+      h("p", null, result ? result.comment : error || "Let me see."),
       h(
         "div",
         { class: "row" },
@@ -339,7 +355,7 @@ function review(game, startPly, startWithRetry) {
     const label = h("p", { class: "moment" }, "Try again");
     if (!result) {
       const side = played.color === "white" ? "White" : "Black";
-      coach.replaceChildren(
+      say(
         label,
         h("h2", null, `Find something better than ${played.san}`),
         h("p", null, busy ? "Checking your move." : error || `${side} to move.`),
@@ -348,13 +364,13 @@ function review(game, startPly, startWithRetry) {
       return;
     }
     const best = result.best === result.san;
-    const verdict = best ? "That's the best move." : result.good ? "That works well." : "Not quite.";
+    const verdict = best ? "Yes, that's the one!" : result.good ? "I like it, that works well." : "Not quite.";
     const detail = result.good
       ? "It keeps the winning chances on the board."
       : result.allowed[0]
         ? `The problem: ${result.allowed[0].text}.`
         : `It still gives up ${Math.round(result.loss)} points of winning chances.`;
-    coach.replaceChildren(
+    say(
       label,
       heading(result, result.san),
       h("p", null, `${verdict} ${detail}`),
@@ -506,7 +522,7 @@ function review(game, startPly, startWithRetry) {
       h(
         "dl",
         null,
-        h("div", null, h("dt", null, "Average move"), h("dd", null, side.move_rating ?? "–", h("small", null, "/10"))),
+        h("div", { title: "How well the whole game was played." }, h("dt", null, "Game rating"), h("dd", null, side.game_rating ?? "–", h("small", null, "/10"))),
         h("div", null, h("dt", null, "Accuracy"), h("dd", null, side.accuracy ?? "–")),
         h(
           "div",

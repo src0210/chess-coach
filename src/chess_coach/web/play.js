@@ -1,5 +1,5 @@
 import { Board, piecesOf, playUci } from "./board.js";
-import { api, avatar, badge, CLASSES, h, me, rating, wait } from "./dom.js";
+import { api, avatar, badge, CLASSES, coachSays, h, me, pace, PACES, rating, wait } from "./dom.js";
 
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -99,7 +99,9 @@ export async function playView(id) {
   let thinking = false;
   let stopped = false;
 
-  const board = new Board({ onMove });
+  let premove = null; // a move lined up while the bot thinks
+
+  const board = new Board({ onMove, onPremove });
   if (color === "black") board.flip();
   const isNew = sessionStorage.getItem("coach.hello") === String(game.id);
   sessionStorage.removeItem("coach.hello");
@@ -117,6 +119,19 @@ export async function playView(id) {
     return step;
   }
 
+  function onPremove(uci) {
+    premove = uci;
+    draw();
+  }
+
+  // Bots answer quickly when a move is obvious and take longer when there's a choice.
+  function thinkingTime() {
+    if (!PACES[pace()][1]) return 450;
+    const took = steps.at(-1).san.includes("x");
+    if (took || steps.length < 8) return 700 + Math.random() * 700;
+    return 1300 + Math.random() * 2400;
+  }
+
   async function onMove(uci) {
     const before = steps.at(-1).fen;
     const ply = steps.length - 1;
@@ -126,7 +141,7 @@ export async function playView(id) {
     draw();
     if (game.coached) advise(before, uci);
     try {
-      const [next] = await Promise.all([api(`play/${game.id}/move`, { move: uci, ply }), wait(650)]);
+      const [next] = await Promise.all([api(`play/${game.id}/move`, { move: uci, ply }), wait(thinkingTime())]);
       game = next;
     } catch (error) {
       if (stopped) return;
@@ -139,17 +154,28 @@ export async function playView(id) {
     if (game.moves.length >= steps.length) push(game.moves[steps.length - 1]);
     looking = steps.length - 1;
     if (game.said) speech.textContent = game.said;
+    const ready = premove;
+    premove = null;
     draw();
+    if (!ready || game.result) return;
+    if (!playUci(steps.at(-1).fen, ready)) {
+      status.textContent = "Your premove isn't possible any more. Your move.";
+      return;
+    }
+    await wait(300); // let the bot's move be seen first
+    if (!stopped && !thinking && looking === steps.length - 1) onMove(ready);
   }
 
   async function advise(fen, move) {
-    advice.replaceChildren(h("p", { class: "quiet" }, "Looking at your move."));
+    advice.replaceChildren(...coachSays(h("p", { class: "quiet" }, "Let me see.")));
     try {
       const r = await api("try", { fen, move, voice: color });
       if (stopped) return;
       advice.replaceChildren(
-        h("h2", null, badge(r.class), r.san, h("span", { class: `kind t-${r.class}` }, CLASSES[r.class][1]), rating(r.rating)),
-        h("p", null, r.comment),
+        ...coachSays(
+          h("h2", null, badge(r.class), r.san, h("span", { class: `kind t-${r.class}` }, CLASSES[r.class][1]), rating(r.rating)),
+          h("p", null, r.comment),
+        ),
       );
     } catch {
       advice.replaceChildren();
@@ -180,11 +206,19 @@ export async function playView(id) {
     const here = steps[looking];
     const latest = looking === steps.length - 1;
     const turn = here.fen.split(" ")[1] === color[0];
-    board.show({ fen: here.fen, last: here.uci, play: latest && turn && !thinking && !game.result });
+    const waiting = latest && !turn && !game.result;
+    board.show({
+      fen: here.fen,
+      last: here.uci,
+      play: latest && turn && !thinking && !game.result,
+      waiting: waiting && color[0],
+      premove: waiting && premove,
+    });
     drawTaken(here.fen);
     if (game.result) status.textContent = "";
     else if (!latest) status.textContent = "Looking back. Press the right arrow to return to the game.";
-    else status.textContent = thinking || !turn ? `${bot.name} is thinking.` : "Your move.";
+    else if (premove) status.textContent = "Premove ready. Click the board to call it off.";
+    else status.textContent = thinking || !turn ? `${bot.name} is thinking. You can line up your next move.` : "Your move.";
     const rows = [];
     steps.slice(1).forEach((step, i) => {
       if (i % 2 === 0) rows.push(h("li", null, h("span", { class: "number" }, `${i / 2 + 1}.`)));

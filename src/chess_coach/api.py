@@ -23,7 +23,7 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from chess_coach import bots, games, puzzles, rating, scoring
+from chess_coach import bots, games, puzzles, rating, scale, scoring
 from chess_coach import review as reviewer
 from chess_coach.engine import EngineNotFound, EnginePool
 from chess_coach.profile import build_profile
@@ -242,7 +242,9 @@ def create_app(db: Path | str = "data/coach.db", engine=None) -> FastAPI:
         bot = bots.BY_ID[play["bot"]]
         game_id = None
         if len(play["moves"]) >= 2:
-            headers = games.headers(play["player"], play["color"], bot, result, date.today())
+            known = store.start_rating(play["player"]) or store.rated_plays(play["player"])
+            level = round(coach.rating_history(play["player"])[-1].value) if known else None
+            headers = games.headers(play["player"], level, play["color"], bot, result, date.today())
             headers["Round"] = str(play["id"])  # keeps two identical games apart
             record = reviewer.game_from_moves(play["moves"], None, headers)
             game_id, _ = coach.add_game(record, play["player"], play["color"])
@@ -337,7 +339,6 @@ def create_app(db: Path | str = "data/coach.db", engine=None) -> FastAPI:
         attempts = [a for a in store.attempts(player) if a["theme"] == theme]
         solved = {a["puzzle"] for a in attempts if a["solved"]}
         level = coach.rating_history(player)[-1].value
-        # Lichess puzzle ratings run above playing ratings at the same strength.
         return {
             "key": theme,
             "name": name,
@@ -345,7 +346,7 @@ def create_app(db: Path | str = "data/coach.db", engine=None) -> FastAPI:
             "record": record,
             "solved": len(solved),
             "tried": len({a["puzzle"] for a in attempts}),
-            "puzzles": puzzles.choose(theme, level + 100, solved),
+            "puzzles": puzzles.choose(theme, scale.to_lichess(level), solved),
         }
 
     @app.get("/api/skills")
@@ -356,7 +357,13 @@ def create_app(db: Path | str = "data/coach.db", engine=None) -> FastAPI:
                 solved[attempt["theme"]].add(attempt["puzzle"])
         return {
             "skills": [
-                {"key": key, "name": name, "advice": advice, "solved": len(solved[key])}
+                {
+                    "key": key,
+                    "name": name,
+                    "advice": advice,
+                    "level": reviewer.LEVEL_OF[key],
+                    "solved": len(solved[key]),
+                }
                 for key, (name, advice) in reviewer.THEMES.items()
             ]
         }

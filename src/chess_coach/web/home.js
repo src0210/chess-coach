@@ -11,7 +11,7 @@ export function levelPicker(levels, current) {
     "select",
     { id: "level" },
     entries.map(([name, value]) =>
-      h("option", { value, selected: value === (nearest || 800) }, `${name} (about ${value})`),
+      h("option", { value, selected: value === (nearest || 800) }, `${name} (about ${value} on Chess.com)`),
     ),
   );
 }
@@ -94,6 +94,8 @@ export async function homeView() {
             h("small", null, `Move ${Math.floor(waiting.moves.length / 2) + 1}, and it's your turn`),
           ),
         ),
+      player.start_rating === null &&
+        h("p", { class: "notice" }, "We don't know your level yet, so ratings are a guess. ", h("a", { href: "#/settings" }, "Set your starting level")),
       h(
         "nav",
         { class: "menu", "aria-label": "Menu" },

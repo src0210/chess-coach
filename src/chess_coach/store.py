@@ -124,7 +124,7 @@ class Store:
             players = json.loads(row.pop("players") or "null")
             side = players[row["color"]] if players else {}
             row["accuracy"] = side.get("accuracy")
-            row["move_rating"] = side.get("move_rating")
+            row["game_rating"] = side.get("game_rating")
         return rows
 
     def get(self, game_id: int) -> dict | None:

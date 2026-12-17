@@ -30,10 +30,56 @@ export function playUci(fen, uci) {
   }
 }
 
+// Where a piece could go once the opponent has moved. Nothing is certain yet, so this
+// allows captures on empty squares (pawns) and on your own pieces (taking back).
+export function premoves(fen, square) {
+  const pieces = piecesOf(fen);
+  const piece = pieces[square];
+  if (!piece) return [];
+  const [color, kind] = piece;
+  const file = FILES.indexOf(square[0]);
+  const rank = Number(square[1]);
+  const found = [];
+  const add = (f, r, test = () => true) => {
+    const to = FILES[f] + r;
+    if (f < 0 || f > 7 || r < 1 || r > 8 || !test(to)) return false;
+    found.push(to);
+    return !pieces[to];
+  };
+  const slide = (steps) =>
+    steps.forEach(([df, dr]) => {
+      for (let n = 1; add(file + df * n, rank + dr * n); n++);
+    });
+  const straight = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const diagonal = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  if (kind === "P") {
+    const up = color === "w" ? 1 : -1;
+    const empty = (to) => !pieces[to];
+    if (add(file, rank + up, empty) && rank === (color === "w" ? 2 : 7)) add(file, rank + 2 * up, empty);
+    add(file - 1, rank + up);
+    add(file + 1, rank + up);
+  } else if (kind === "N") {
+    for (const [a, b] of [[1, 2], [2, 1]])
+      for (const [x, y] of diagonal) add(file + a * x, rank + b * y);
+  } else if (kind === "K") {
+    for (const [x, y] of [...straight, ...diagonal]) add(file + x, rank + y);
+    const rights = fen.split(" ")[2];
+    const free = (files) => [...files].every((f) => !pieces[f + rank]);
+    if (rights.includes(color === "w" ? "K" : "k") && free("fg")) add(6, rank);
+    if (rights.includes(color === "w" ? "Q" : "q") && free("bcd")) add(2, rank);
+  } else {
+    if (kind !== "B") slide(straight);
+    if (kind !== "R") slide(diagonal);
+  }
+  return found.map((to) => ({ to, promotion: kind === "P" && (to[1] === "8" || to[1] === "1") }));
+}
+
 export class Board {
-  // onMove(uci) is called when the user plays a legal move.
-  constructor({ onMove = null } = {}) {
+  // onMove(uci) is called when the user plays a legal move. onPremove(uci or null) is
+  // called when they line one up, or call it off, while the opponent is thinking.
+  constructor({ onMove = null, onPremove = null } = {}) {
     this.onMove = onMove;
+    this.onPremove = onPremove;
     this.flipped = false;
     this.enabled = false;
     this.picked = null;
@@ -51,14 +97,19 @@ export class Board {
     this.buildSquares();
   }
 
-  // state: {fen, last: uci, mark: {square, kind}, arrow: uci, play: may the user move}
+  // state: {fen, last: uci, mark: {square, kind}, arrow: uci, better: uci,
+  //   play: may the user move, waiting: the user's colour while the opponent thinks,
+  //   premove: uci already lined up}
   show(state) {
+    const held = this.state.waiting && this.pieces.get(this.picked)?.code[0] === this.state.waiting;
+    const keep = held ? this.picked : null;
     this.state = state;
-    this.enabled = Boolean(this.onMove && state.play);
+    this.enabled = Boolean(this.onMove && (state.play || state.waiting));
     this.element.classList.toggle("live", this.enabled);
     this.clearPick();
     this.placePieces();
-    this.paint();
+    // A piece picked up while waiting stays picked once it's the user's turn.
+    if (!keep || !this.enabled || !this.pick(keep)) this.paint();
   }
 
   flip() {
@@ -143,12 +194,13 @@ export class Board {
   }
 
   paint() {
-    const { last, mark, arrow } = this.state;
+    const { last, mark, arrow, better, premove } = this.state;
     for (const [square, node] of this.squares) {
       const code = this.pieces.get(square)?.code;
       const on = (name, test) => node.classList.toggle(name, Boolean(test));
       on("last", last && (last.slice(0, 2) === square || last.slice(2, 4) === square));
       on("picked", this.picked === square);
+      on("premove", premove && (premove.slice(0, 2) === square || premove.slice(2, 4) === square));
       on("target", this.targets.some((m) => m.to === square));
       on("occupied", code);
       if (this.onMove) {
@@ -167,10 +219,13 @@ export class Board {
       badge.style.top = `${y * 12.5}%`;
       this.element.append(badge);
     }
-    this.overlay.replaceChildren(...(arrow ? [this.arrow(arrow)] : []));
+    this.overlay.replaceChildren(
+      ...(arrow ? [this.arrow(arrow)] : []),
+      ...(better ? [this.arrow(better, "better")] : []),
+    );
   }
 
-  arrow(uci) {
+  arrow(uci, kind = "") {
     const [x1, y1] = this.xy(uci.slice(0, 2)).map((v) => v + 0.5);
     const [x2, y2] = this.xy(uci.slice(2, 4)).map((v) => v + 0.5);
     const length = Math.hypot(x2 - x1, y2 - y1);
@@ -181,7 +236,7 @@ export class Board {
     const points = [
       at(0.3, w), at(neck, w), at(neck, head), at(tip, 0), at(neck, -head), at(neck, -w), at(0.3, -w),
     ];
-    return svg("polygon", { points: points.join(" "), class: "arrow" });
+    return svg("polygon", { points: points.join(" "), class: `arrow ${kind}` });
   }
 
   clearPick() {
@@ -190,10 +245,10 @@ export class Board {
   }
 
   pick(square) {
-    const turn = this.state.fen.split(" ")[1];
-    if (this.pieces.get(square)?.code[0] !== turn) return false;
+    const { fen, waiting } = this.state;
+    if (this.pieces.get(square)?.code[0] !== (waiting || fen.split(" ")[1])) return false;
     this.picked = square;
-    this.targets = new Chess(this.state.fen).moves({ square, verbose: true });
+    this.targets = waiting ? premoves(fen, square) : new Chess(fen).moves({ square, verbose: true });
     this.paint();
     return true;
   }
@@ -205,6 +260,10 @@ export class Board {
     const promotes = Boolean(move.promotion);
     this.clearPick();
     this.paint();
+    if (this.state.waiting) {
+      this.onPremove(from + square + (promotes ? "q" : ""));
+      return true;
+    }
     const choice = promotes ? await this.askPromotion(square) : "";
     if (choice !== null) this.onMove(from + square + choice);
     return true;
@@ -239,6 +298,7 @@ export class Board {
     if (!this.enabled || this.dragged) return void (this.dragged = false);
     const square = event.target.closest("[data-square]")?.dataset.square;
     if (!square) return;
+    if (this.state.premove) this.onPremove(null); // any click calls it off
     if (event.detail === 0 || !this.pressedPick) {
       // keyboard, or a second click
       if (this.picked === square) {
@@ -289,7 +349,7 @@ export class Board {
       this.place(node, square);
       const legal = e.type === "pointerup" && this.targets.some((m) => m.to === target);
       if (legal) {
-        this.place(node, target); // already there: no slide back first
+        if (!this.state.waiting) this.place(node, target); // already there: no slide back first
         this.tryTo(target);
       } else {
         this.clearPick();

@@ -4,9 +4,17 @@ import { Chess } from "./vendor/chess.js";
 
 const enc = encodeURIComponent;
 
+// key, name, the rating it starts at, what it covers
+const LEVELS = [
+  ["beginner", "Beginner", 0, "Keeping your pieces safe and seeing simple threats"],
+  ["intermediate", "Intermediate", 900, "Tactics that win material, and finishing the game"],
+  ["advanced", "Advanced", 1500, "Deeper calculation and long-term plans"],
+];
+
 export async function skillsView() {
-  const [{ skills }, profile] = await Promise.all([
+  const [{ skills }, player, profile] = await Promise.all([
     api(`skills?player=${enc(me())}`),
+    api(`player?name=${enc(me())}`),
     api(`profile?player=${enc(me())}`).catch((error) => {
       if (error.status === 404) return null; // nothing reviewed yet
       throw error;
@@ -14,6 +22,7 @@ export async function skillsView() {
   ]);
   const focus = new Map((profile?.weaknesses || []).slice(0, 4).map((t) => [t.key, t]));
   const strong = new Set((profile?.strengths || []).map((t) => t.key));
+  const level = LEVELS.findLast(([, , from]) => player.rating >= from)[0];
   const card = (skill, note) =>
     h(
       "a",
@@ -35,17 +44,28 @@ export async function skillsView() {
             h("h2", null, "Work on these first"),
             h("div", { class: "skill-grid focus" }, [...focus.keys()].map((k) => card(byKey.get(k)))),
           )
-        : h("p", { class: "quiet" }, "Play a few games and the coach will tell you where to start. Until then, try anything you like."),
-      h(
-        "section",
-        null,
-        h("h2", null, focus.size ? "Everything else" : "All skills"),
-        h(
-          "div",
-          { class: "skill-grid" },
-          skills.filter((s) => !focus.has(s.key)).map((s) => card(s, strong.has(s.key) && "One of your strengths")),
-        ),
-      ),
+        : h("p", { class: "quiet" }, "Play a few games and the coach will tell you where to start. Until then, your own level is a good place to begin."),
+      LEVELS.map(([key, name, , about]) => {
+        const own = key === level;
+        const rows = skills.filter((s) => s.level === key);
+        const done = rows.filter((s) => strong.has(s.key)).length;
+        return h(
+          "details",
+          { class: "tier", open: own },
+          h(
+            "summary",
+            null,
+            h("b", null, name),
+            h("span", null, about),
+            h("small", null, own ? "Your level" : done ? `${plural(done, "strength")}` : plural(rows.length, "skill")),
+          ),
+          h(
+            "div",
+            { class: "skill-grid" },
+            rows.map((s) => card(s, focus.has(s.key) ? "Recommended for you" : strong.has(s.key) && "One of your strengths")),
+          ),
+        );
+      }),
     ),
   };
 }

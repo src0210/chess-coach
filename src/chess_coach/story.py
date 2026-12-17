@@ -63,11 +63,11 @@ def key_moments(
         own = win if (user_color or "white") == "white" else 100 - win
         text = standing(own, names)
         if ply == 0:
-            text = "From the first move."
+            text = ""
         elif opening and ply == opening["ply"]:
             text = f"{opening['name']}. {text}"
         elif ply == total:
-            text = _ending(boards[-1]) or text
+            text = ending(boards[-1]) or text
         moments.append({"ply": ply, "title": titles[ply], "text": text})
     return moments
 
@@ -120,7 +120,7 @@ def _event(r: dict, boards: list[chess.Board], narrator: Narrator) -> str:
     return narrator.pick(r["phase"], QUIET[r["phase"]])
 
 
-def _ending(board: chess.Board) -> str | None:
+def ending(board: chess.Board) -> str | None:
     if board.is_checkmate():
         return f"{'Black' if board.turn else 'White'} wins by checkmate."
     if board.is_stalemate():
