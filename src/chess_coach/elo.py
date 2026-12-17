@@ -2,8 +2,7 @@
 
 The numbers come from scripts/calibrate_elo.py, which fits them on real Lichess
 games. One game says little about strength, so every estimate has a range and
-more games narrow it. Estimates are on the Lichess scale, which tends to sit
-above FIDE and Chess.com ratings.
+more games narrow it. Estimates are on the Chess.com rapid scale (see scale.py).
 """
 
 import json
@@ -118,7 +117,8 @@ def combine(
 ) -> EloEstimate | None:
     """Best estimate from one or more games' scores.
 
-    Starts from the average player, or from `level` if the player told us theirs.
+    Starts from `level`, the rating the player is known or thought to have. Without
+    one it starts from the average player in the sample.
 
     Each score is read as signal = a + b * rating + noise. The noise has a part
     that averages out over games and a part that is fixed per player, so the

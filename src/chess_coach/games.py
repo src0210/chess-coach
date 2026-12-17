@@ -69,12 +69,18 @@ def last_words(bot: bots.Bot, color: str, result: str) -> str:
     return bot.lines[{1.0: "lose", 0.5: "draw", 0.0: "win"}[score_for(color, result)]]
 
 
-def headers(player: str, color: str, bot: bots.Bot, result: str, played_on: date) -> dict:
+def headers(
+    player: str, level: int | None, color: str, bot: bots.Bot, result: str, played_on: date
+) -> dict:
+    """PGN headers. `level` is the player's rating, if they have one yet."""
     sides = (player, bot.name) if color == "white" else (bot.name, player)
+    ratings = (level or "?", bot.rating) if color == "white" else (bot.rating, level or "?")
     return {
         "Event": "Game against a bot",
         "White": sides[0],
         "Black": sides[1],
         "Result": result,
+        "WhiteElo": str(ratings[0]),
+        "BlackElo": str(ratings[1]),
         "Date": played_on.strftime("%Y.%m.%d"),
     }

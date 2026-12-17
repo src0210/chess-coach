@@ -1,5 +1,7 @@
 """Fit the Elo model on Lichess games that carry Stockfish evals.
 
+Lichess ratings are first moved onto the app's scale (scale.py).
+
 Get a slice of the open database (CC0), then run this from the repo root:
 
     curl -r 0-125829119 -o data/lichess_2026-10_head.pgn.zst \
@@ -17,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from chess_coach import elo, scoring
+from chess_coach import elo, scale, scoring
 
 OUT = Path("src/chess_coach/data/elo_model.json")
 HEADER = re.compile(r'^\[(\w+) "(.*)"\]')
@@ -62,7 +64,7 @@ def load(path):
             if not headers.get(side + "Elo", "?").isdigit():
                 continue
             rows.append(elo.features(cps, side == "White", speed))
-            ratings.append(int(headers[side + "Elo"]))
+            ratings.append(scale.from_lichess(int(headers[side + "Elo"]), speed))
             players.append(headers[side])
     return np.array(rows), np.array(ratings, float), np.array(players)
 
