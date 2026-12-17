@@ -9,7 +9,7 @@ The coach and [chess-position-recogniser](https://github.com/src0210/chess-posit
 | Python package | `src` | `chess_coach` |
 | Virtual environment | its own `.venv` | its own `.venv` |
 | Dependencies | torch, opencv, chess | fastapi, chess |
-| Stored data | `data/`, `models/` | one SQLite file, table `coach_games` |
+| Stored data | `data/`, `models/` | one SQLite file, all tables named `coach_*` |
 | Web | none | port 8421, or mounted under any path |
 
 Both need `chess` 1.11, so they can also be installed in one environment.
@@ -26,7 +26,7 @@ app.mount("/coach", create_app("coach.db"))
 
 This serves the web app at `/coach/` and the API at `/coach/api/`. The page uses relative links, so any path works. There are no user accounts: the host app must decide who may see which player's games before passing requests on.
 
-## The three calls an app needs
+## The calls an app needs
 
 **After a game against a bot or a person**, send the moves:
 
@@ -44,11 +44,24 @@ Or send `"pgn"` in place of `"moves"`. The review runs in the background. Poll `
 POST /api/position   {"fen": "..."}
 ```
 
-**During a game**, judge a move as it is played:
+**To play a bot**, start a game and send each move. The answer includes the bot's reply:
 
 ```
-POST /api/try        {"fen": "...", "move": "g1f3"}
+GET  /api/bots
+POST /api/play             {"player": "Sam", "bot": "kit", "color": "white"}
+POST /api/play/{id}/move   {"move": "e2e4", "ply": 0}
+POST /api/play/{id}/resign
 ```
+
+`ply` is the number of moves played so far, so a move sent twice is refused. A finished game is reviewed automatically, and `game_id` points to the review.
+
+**During any other game**, judge a move as it is played:
+
+```
+POST /api/try        {"fen": "...", "move": "g1f3", "voice": "white"}
+```
+
+The answer has the same shape as a move in a review, plus `good` and the new `position`. `voice` is the side the comment speaks to.
 
 `GET /api/profile?player=Sam` returns the profile across games. Full request and response details are at `/docs` while the server runs.
 

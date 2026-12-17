@@ -1,6 +1,6 @@
 # Chess coach
 
-Reviews your chess games with Stockfish: walks you through the key moments, shows the best moves in every position, and builds a picture of what to work on across your games.
+Play chess against nine bots, then go through your games with a coach. It explains the key moments, shows the best moves, and works out which skills to practise.
 
 ![Reviewing a blunder](docs/img/review.png)
 
@@ -8,14 +8,26 @@ A sister project to [chess-position-recogniser](https://github.com/src0210/chess
 
 ## What it does
 
-**Single games**
-- Play through the game with buttons or arrow keys, with the top three engine moves drawn on the board. Click any move in an engine line to step into it.
+**Play**
+- Nine bots from about 500 to 2400, each with its own character, style and openings.
+- Your rating starts at the level you pick and moves with your results.
+- Optional coaching comments on each move as you play. Coached games aren't rated.
+
+![Choosing an opponent](docs/img/play.png)
+
+- Share the screen with a friend. You each get the game to review.
+
+**Go through a game**
+- Every finished game is reviewed and added to your list. You can also bring in games from other sites as PGN.
+- Step through the key moments to follow the whole game, or play through every move. The best move is drawn on the board and the top three are listed beside it.
+- Move any piece, at any point, to try your own ideas and hear what the coach thinks.
 - Every move gets a rating from 1 to 10, a label (brilliant to blunder) and a short comment on why.
-- Jump between key moments, and retry your mistakes on the board before seeing the answer.
+- Retry your mistakes on the board before seeing the answer.
 - Accuracy, average move rating and an estimated Elo with its likely range, for both players.
 
 **Across your games**
-- Weaknesses ranked by the winning chances they cost you, each with example moves to revisit. Themes include hanging pieces, forks, pins, overloaded pieces, mating nets, ignored threats, king safety and pawn structure.
+- Weaknesses ranked by the winning chances they cost you, as skills to work on. Themes include hanging pieces, forks, pins, overloaded pieces, mating nets, ignored threats, king safety and pawn structure.
+- A page for each skill, with moments from your own games and puzzles at your level.
 - Strengths, accuracy by phase, results by opening, how often you convert won games, and your trend.
 
 ## Quick start
@@ -46,7 +58,9 @@ Methods are in [docs/design.md](docs/design.md).
 
 One game says little about anyone's strength, so the app always shows the range.
 
-**Tactic detection**, on a fresh sample of 20,000 labelled Lichess puzzles: precision is 93% for forks, 96% for discovered attacks, 85% for skewers, 84% for trapped pieces and 76% for pins. Recall is lower for some (27% for pins, 20% for trapped pieces), so the coach misses some tactics.
+**Tactic detection**, on a fresh sample of 20,000 labelled Lichess puzzles: precision is 89% for forks, 98% for discovered attacks, 83% for skewers, 84% for trapped pieces and 78% for pins. Recall is 80% for forks, 77% for trapped pieces and 41% for pins, so the coach still misses some tactics.
+
+**Bot ratings** are averages, so a bot can play above or below its number in any one game. Over 24 games against each neighbour, eight of the nine measured within about 110 points of their label, which is roughly the margin of error. Kit measured about 180 stronger. Every bot also beat the one below it over those games. The ratings haven't been checked against human players.
 
 ## Limitations
 
@@ -56,4 +70,4 @@ One game says little about anyone's strength, so the app always shows the range.
 
 ## Credits
 
-Engine: [Stockfish](https://stockfishchess.org). Rules and piece images: [python-chess](https://github.com/niklasf/python-chess). Win chances and accuracy follow [Lichess's published formulas](https://lichess.org/page/accuracy). Calibration games, puzzles and [opening names](https://github.com/lichess-org/chess-openings) come from Lichess's open data (CC0).
+Engine: [Stockfish](https://stockfishchess.org). Rules and piece images: [python-chess](https://github.com/niklasf/python-chess). Win chances and accuracy follow [Lichess's published formulas](https://lichess.org/page/accuracy). Board rules in the browser: [chess.js](https://github.com/jhlywa/chess.js) (BSD-2). Calibration games, puzzles and [opening names](https://github.com/lichess-org/chess-openings) come from Lichess's open data (CC0).

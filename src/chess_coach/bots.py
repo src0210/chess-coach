@@ -108,7 +108,7 @@ BOTS = (
         tagline="Just learned how the knight moves",
         bio="Pip is new to chess and excited about all of it. Expect surprises, mostly for Pip.",
         style_name="Anything goes",
-        noise=15.5,
+        noise=13.0,
         nodes=4_000,
         style=_plain,
         lines={
@@ -128,7 +128,7 @@ BOTS = (
         bio="Dottie learned from her grandson and has one plan: get the queen out and see "
         "what happens. Watch for early threats, then chase her.",
         style_name="Early queen",
-        noise=12,
+        noise=11.4,
         nodes=6_000,
         style=_wanderer,
         openings=("e4 e5 Qh5", "e4 c5 Qf3", "e4 e6 Qf3"),
@@ -149,7 +149,7 @@ BOTS = (
         bio="Jasper can't leave a free pawn alone. Offer him something and see if he can "
         "afford it.",
         style_name="Grabs material",
-        noise=10,
+        noise=10.0,
         nodes=10_000,
         style=_collector,
         lines={
@@ -169,7 +169,7 @@ BOTS = (
         bio="Gus is a gardener and treats pawns the way he treats seedlings: plant plenty, "
         "push slowly. Break his wall before it reaches you.",
         style_name="Pawn storms",
-        noise=8.3,
+        noise=8.9,
         nodes=15_000,
         style=_pawn_lover,
         openings=("d4 d5 c4", "e4 e6 d4 d5", "d4 f5"),
@@ -190,7 +190,7 @@ BOTS = (
         bio="Rosa plays chess like a street race. She opens with gambits and throws "
         "everything forward. Stay calm, take the material and trade pieces.",
         style_name="All-out attack",
-        noise=7,
+        noise=7.8,
         nodes=25_000,
         style=_attacker,
         openings=("e4 e5 f4 exf4 Nf3", "e4 c5 d4 cxd4 c3", "d4 e5 dxe5 Nc6", "e4 e5 Nf3 f5"),
@@ -211,7 +211,7 @@ BOTS = (
         bio="Kit thinks in L-shapes. The knights will turn up where you least want them, so "
         "check every square they can reach.",
         style_name="Tricky knights",
-        noise=6,
+        noise=6.9,
         nodes=40_000,
         style=_jumper,
         openings=("Nf3 d5 g3", "Nc3 d5 e4", "e4 Nf6", "d4 Nf6 c4 Nc6"),
@@ -232,7 +232,7 @@ BOTS = (
         bio="Otto designs bridges, and his positions are built the same way. He castles early, "
         "gives nothing away and waits for you to overreach.",
         style_name="Solid defence",
-        noise=5.3,
+        noise=5.9,
         nodes=70_000,
         style=_fortress,
         openings=("d4 d5 Nf3 Nf6 e3", "e4 c6 d4 d5", "d4 d5 c4 c6", "c4 e6"),
@@ -253,7 +253,7 @@ BOTS = (
         bio="Mirela has coached for thirty years. She will trade queens, take a tiny edge and "
         "squeeze it. Keep pieces on if you want a fight.",
         style_name="Endgame grinder",
-        noise=4.6,
+        noise=5.1,
         nodes=120_000,
         style=_trader,
         openings=("e4 e5 Nf3 Nc6 Bb5", "d4 Nf6 c4 e6 Nf3", "e4 e6 d4 d5 Nc3 Bb4", "d4 d5 c4 e6"),
@@ -274,7 +274,7 @@ BOTS = (
         bio="Vesper makes very few mistakes and says very little. Beat her and people will "
         "talk about it.",
         style_name="No weaknesses",
-        noise=3.3,
+        noise=3.9,
         nodes=250_000,
         style=_plain,
         openings=("e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6", "d4 Nf6 c4 g6 Nc3 Bg7", "c4 e5 Nc3"),
